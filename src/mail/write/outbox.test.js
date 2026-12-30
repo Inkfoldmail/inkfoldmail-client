@@ -148,7 +148,7 @@ test('an answer that is older than an undo does not bring the letter back', asyn
   const slow = { ...t.port, emailSubmissionGet: async args => { const old = await t.port.emailSubmissionGet(args); await new Promise(go => { answer = go }); return old } }
   const outbox = createOutbox(slow)
   const asked = outbox.refresh()
-  while (!answer) await new Promise(setImmediate)
+  for (let i = 0; !answer && i < 100; i++) await new Promise(setImmediate)
   const sent = (await outbox.send(letter())).row
   await outbox.undo(sent.id)
   answer()
