@@ -471,14 +471,14 @@ DIFFERENCE = """async both=>{
   const c=new OffscreenCanvas(im.width,im.height).getContext('2d');c.drawImage(im,0,0)
   return c.getImageData(0,0,im.width,im.height)
  }))
- if(a.width!==b.width||a.height!==b.height)return [255,-1]
- let far=0,count=0
+ if(a.width!==b.width||a.height!==b.height)return [255,-1,'other sizes']
+ let far=0,count=0,x0=1/0,y0=1/0,x1=0,y1=0
  for(let i=0;i<a.data.length;i+=4){
   const d=Math.max(...[0,1,2].map(k=>Math.abs(a.data[i+k]-b.data[i+k])))
-  if(d)count++
+  if(d){const p=i/4,x=p%a.width,y=(p-x)/a.width;count++;x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
   far=Math.max(far,d)
  }
- return [far,count]
+ return [far,count,`from ${x0},${y0} to ${x1},${y1} of ${a.width}x${a.height}`]
 }"""
 
 
@@ -562,13 +562,13 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
         if moving: return
         for page in pages: page.evaluate(AFRESH)
         x, y = (page.locator(region).first.screenshot() for page in pages)
-        far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
+        far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
+        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
         if far > LIMIT or count > PIXELS:
             if shots:
                 (shots / 'client.png').write_bytes(x)
                 (shots / 'prototype.png').write_bytes(y)
-            errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
+            errors.append(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
 
     def rest(page):
         page.mouse.move(0, 0)
