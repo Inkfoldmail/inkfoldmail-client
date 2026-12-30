@@ -2,8 +2,11 @@
 
 Web and native clients for inkfoldmail, a zero-access mail server.
 
-**Nothing works yet.** There is no client to install and no page to open. This repository holds only a plan:
+**No mail works yet.** There is a frame without screens, on a pretend server with sample data. The plan is
 [docs/plan.md](docs/plan.md). It starts with a summary in plain words.
+
+To look at the frame: `npm run build`, then `python3 -m http.server 8000 --bind 127.0.0.1 -d dist/page`, and open
+<http://127.0.0.1:8000/>. It needs Node and Python and installs nothing. `npm test` runs the tests.
 
 - The server: [Inkfoldmail/inkfoldmail](https://github.com/Inkfoldmail/inkfoldmail). It is not finished either.
 - The look comes from the prototype in

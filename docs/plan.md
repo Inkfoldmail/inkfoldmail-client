@@ -161,6 +161,9 @@ texts are proposals.
 | Letter header | "TLS 1.3 · Demo" | It must come from the edge's sealed result | The result, or nothing before the check |
 | Accept an invite | "I saved the simulated recovery kit offline" | The member must type the words in again | New screen, number 2 above |
 | Every screen | "Demo", "Simulated", "Sample" where the real function works | It would be untrue | The word goes, the rest stays |
+| The courier (`send`, `incoming`) | "Undo send", "Inkfoldmail · Demo delivery" | As above. C04 has the flight; the line under it comes from C07 and C14 | "Undo", and the state that is known |
+| A pane or a button whose card is not built (C04) | Nothing: the prototype has them all | It would be an empty window. Goes away with the last card | "Not built yet", "This screen comes with a later card." |
+| The folders do not load (C04) | Nothing: it has no server | The member would see no labels and not know why | "Your folders could not be loaded" |
 | `two-step`, `verify`, `token`, `security` | "Two-step verification", "App passwords", "Encrypt body" | In conflict with the design (N7, N8, N9) | **No change before the CEO's answer** |
 
 New texts never call the mail "end-to-end encrypted" (`ui-endpoints.md`, line 55). The prototype does not use that phrase
