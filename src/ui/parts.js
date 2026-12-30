@@ -2,6 +2,9 @@
 import { address, color, html, trusted } from './html.js'
 import { symbols } from './icons.js'
 
+/** A text from outside with a mark in place of each character that turns the direction of what follows, and of each other control character. */
+export const visible = text => (text ?? '').replace(/(?!\s)\p{Cc}|[\u202a-\u202e\u2066-\u2069]/gu, '\ufffd')
+
 /** The address of one of our own files. */
 export const asset = file => address('style/assets/' + file)
 export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches

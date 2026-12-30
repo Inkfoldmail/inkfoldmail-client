@@ -475,6 +475,10 @@ def letters(browser, origin, errors):
     until(page, rows + '===10')
     focus('search', 'news while the member is in the search field')
     page.evaluate("window.field=document.activeElement")
+    page.keyboard.type(' ')
+    page.wait_for_timeout(100)
+    assert page.evaluate(rows) == 10 and page.inner_text('.mailhead h1') == 'Inbox', 'a search of white space'
+    key('Backspace')
     page.keyboard.type('kyoto')
     page.evaluate("server.deliver({from:{name:'Mia',address:'mia@example.org'},subject:'About Kyoto',text:'Hi'})")
     until(page, rows + '===3')

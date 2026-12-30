@@ -8,7 +8,10 @@ import { refused } from '../../app/registry.js'
 import { state } from '../../app/state.js'
 
 const ROLES = { Inbox: 'inbox', Sent: 'sent', Drafts: 'drafts', Archive: 'archive', Trash: 'trash', Spam: 'junk' }
-const FIRST_WAIT = 2_000, LONGEST_WAIT = 60_000
+// How long until it connects again by itself: without an answer, and after news that ended although the server answers.
+const FIRST_WAIT = 2_000, LONGEST_WAIT = 60_000, LONGEST_NEWS_WAIT = 300_000
+/** News that were open for so long were good: the waiting begins anew. */
+const STEADY = 60_000
 
 /** The mailbox of a folder or a label of the navigation; none for Starred and for a folder that the server does not have. */
 export const boxOf = folder => state.mailboxes.find(box => Object.hasOwn(ROLES, folder) ? box.role === ROLES[folder] : box.role === null && box.id === folder)
@@ -16,6 +19,7 @@ export const isIn = (letter, folder) => letter.mailboxIds[boxOf(folder)?.id] ===
 
 /** What the server is asked for the list on the screen, or `null` when it has no such list. A search looks through all letters. */
 function filterOf({ folder, query, only }) {
+  if (!state.mailboxes.length) return null // nothing is asked before the folders are there
   const filter = {}
   if (!query && folder === 'Starred') filter.hasKeyword = '$flagged'
   else if (!query) {
@@ -72,6 +76,8 @@ export function createStore(core, { changed, navigate }) {
   let trouble = null, failedWith = null, timer, wait = FIRST_WAIT, tail = Promise.resolve()
 
   const call = (name, args) => { if (ended) throw new PortError('signedOut'); return core[name](args) }
+  /** A job may still have been in the queue when the session ended. */
+  const folders = () => { if (ended) throw new PortError('signedOut'); return navigate() }
   const entries = () => Math.min(state.me.limits?.entries ?? LIMITS.entries, LIMITS.entries)
   const parts = list => Array.from({ length: Math.ceil(list.length / entries()) }, (_, i) => list.slice(i * entries(), (i + 1) * entries()))
 
@@ -82,16 +88,23 @@ export function createStore(core, { changed, navigate }) {
     tail = run.catch(() => {})
     return run
   }
+  /** An error that is no answer of the server is a fault in our code. It goes to the console, and what waits goes on. */
+  function report(e) { if (e.name !== 'PortError') globalThis.reportError?.(e) }
   /** Keeps why the letters do not come, and tries again by itself where that can help. */
   function failed(e) {
-    if (e.name !== 'PortError') throw e
+    report(e)
     if (ended) return
-    trouble = e.type
+    trouble = e.name === 'PortError' ? e.type : 'fault'
     failedWith = state.mailboxes
     clearTimeout(timer)
     if (refused(e) || !['notKnown', 'serverUnavailable'].includes(trouble)) return
+    again(LONGEST_WAIT)
+  }
+  function again(longest) {
+    if (ended) return
+    clearTimeout(timer)
     timer = setTimeout(connect, wait)
-    wait = Math.min(wait * 2, LONGEST_WAIT)
+    wait = Math.max(wait, Math.min(wait * 2, longest))
   }
   const draw = () => { if (!ended) changed() }
   const attempt = job => inTurn(async () => {
@@ -171,13 +184,13 @@ export function createStore(core, { changed, navigate }) {
 
   // --- News and the connection
 
-  /** Opens the news and catches up with what happened before. After a failure it asks for the folders too: they may never have come. */
-  function connect() {
+  /** Opens the news and catches up with what happened before. After a failure, or with `all`, it asks for the folders and numbers too. */
+  function connect({ all = false } = {}) {
     begun = true
     failedWith = null
     clearTimeout(timer)
     return attempt(async () => {
-      if (trouble) await navigate()
+      if (trouble || all) await folders()
       live?.close?.()
       live = null
       try { await listen() } catch (e) {
@@ -186,27 +199,28 @@ export function createStore(core, { changed, navigate }) {
       }
       await sync()
       trouble = null
-      wait = FIRST_WAIT
     })
   }
   async function listen() {
-    const mine = {}
+    const mine = { since: Date.now() }
     live = mine
     const socket = await call('newsOpen', {
       dataTypes: ['Mailbox', 'EncryptedEmail'],
       onChange: now => attempt(async () => {
         if (live !== mine || (now.Mailbox === boxes && now.EncryptedEmail === token)) return false
         await sync()
-        await navigate()
+        await folders()
         boxes = now.Mailbox
       }),
       onClose({ code }) {
         if (live !== mine) return
         live = null
-        // 1008: the server ended it, or another tab of this browser has the news now. To open it again would take it from that tab.
+        if (Date.now() - mine.since >= STEADY) wait = FIRST_WAIT
         attempt(async () => {
-          if (code !== 1008) throw new PortError('notKnown')
           await sync()
+          await folders()
+          // 1008: the server ended it, or another tab of this browser has the news now. To open it again would take it from that tab.
+          if (code !== 1008 && !live) again(LONGEST_NEWS_WAIT)
         })
       },
     })
@@ -221,7 +235,7 @@ export function createStore(core, { changed, navigate }) {
     const letter = letters.get(id)
     return letter && waiting.reduce((l, patches) => patches.has(id) ? patched(l, patches.get(id)) : l, letter)
   }
-  const isDone = (id, patch) => letters.has(id) && Object.entries(patch).every(([key, value]) => valueNow(letters.get(id), key) === value)
+  const isDone = (id, patch) => Object.entries(patch).every(([key, value]) => valueNow(letters.get(id), key) === value)
 
   /**
    * Changes letters. They show it at once. What the server refuses is put back; after a lost answer the server is asked what it has.
@@ -235,12 +249,16 @@ export function createStore(core, { changed, navigate }) {
     draw()
     return inTurn(async () => {
       let problem = null
+      const ran = new Set()
       try {
         for (const part of parts([...patches])) {
           const { notUpdated } = await call('encryptedEmailSet', { update: Object.fromEntries(part) })
           for (const [id, patch] of part) {
             if (notUpdated[id]) problem ??= notUpdated[id].type
-            else if (letters.has(id)) letters.set(id, patched(letters.get(id), patch))
+            else {
+              ran.add(id)
+              if (letters.has(id)) letters.set(id, patched(letters.get(id), patch))
+            }
           }
         }
       } catch (e) {
@@ -250,19 +268,21 @@ export function createStore(core, { changed, navigate }) {
       await afterwards()
       // When something failed, letters that were already so do not count as changed.
       const same = id => problem !== null && Object.entries(patches.get(id)).every(([key, value]) => valueNow(before.get(id), key) === value)
-      const done = [...before.keys()].filter(id => isDone(id, patches.get(id)) && !same(id))
-      const undo = new Map(done.map(id => [id, Object.fromEntries(Object.keys(patches.get(id)).map(key => [key, valueNow(before.get(id), key)]))]))
+      // A letter that is not here any more (the server could not say what changed) has the word of the server, and no way back.
+      const done = [...before.keys()].filter(id => letters.has(id) ? isDone(id, patches.get(id)) && !same(id) : ran.has(id))
+      const undo = new Map(done.filter(id => letters.has(id)).map(id => [id, Object.fromEntries(Object.keys(patches.get(id)).map(key => [key, valueNow(before.get(id), key)]))]))
       return { done, problem, undo }
     })
   }
   function why(e) {
-    if (e.name !== 'PortError') throw e
-    return ended || refused(e) ? 'ended' : e.type
+    report(e)
+    if (ended || refused(e)) return 'ended'
+    return e.name === 'PortError' ? e.type : 'notKnown' // it may have run
   }
   async function afterwards() {
     try {
       await sync()
-      await navigate()
+      await folders()
     } catch (e) { failed(e) }
     draw()
   }
@@ -282,6 +302,8 @@ export function createStore(core, { changed, navigate }) {
   return {
     /** Connects now, also when it was going to try again later. */
     connect,
+    /** As `connect`, and asks for the folders and numbers in any case. */
+    check: () => connect({ all: true }),
     find,
     update,
     get trouble() { return trouble },
@@ -308,6 +330,7 @@ export function createStore(core, { changed, navigate }) {
     mark: (ids, keyword, on) => update(each(ids, { ['keywords/' + keyword]: on || null })),
     /** Puts letters into one folder. They leave every other folder, also one that another device just chose, and keep their labels. */
     async move(ids, folder) {
+      if (!Object.hasOwn(ROLES, folder)) return { done: [], problem: 'notFound', undo: new Map() }
       // A new account has only the Inbox and Spam. Another device may make the same folder meanwhile, so only the result counts.
       const problem = boxOf(folder) ? null : await create({ name: folder, role: ROLES[folder] })
       if (!boxOf(folder)) return { done: [], problem, undo: new Map() }

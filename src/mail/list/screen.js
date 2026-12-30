@@ -1,6 +1,6 @@
 // The lists of letters, what can be done to letters, and new labels, as the prototype draws them (`client.js`).
 import { html } from '../../ui/html.js'
-import { avatar, btn, field, ic, illustration, option, scene, submit, tool } from '../../ui/parts.js'
+import { avatar, btn, field, ic, illustration, option, scene, submit, tool, visible } from '../../ui/parts.js'
 import { close, show, toast } from '../../ui/dialog.js'
 import { createButton, find, isMobile, labels, refresh } from '../../app/frame.js'
 import { loadNavigation } from '../../app/main.js'
@@ -53,11 +53,11 @@ function row(letter) {
   const { id, check, from, to, subject, snippet, attachmentNames } = letter
   const failed = check === 'failed', out = isIn(letter, 'Sent'), unread = isUnread(letter), star = isStarred(letter)
   const people = failed ? [] : out ? to ?? [] : [from].filter(Boolean)
-  const name = people.map(p => p.name || p.address).join(', ') || (failed ? 'Unknown sender' : out ? 'No recipient' : 'Unknown sender')
+  const name = visible(people.map(p => p.name || p.address).join(', ')) || (failed ? 'Unknown sender' : out ? 'No recipient' : 'Unknown sender')
   const picked = chosen?.has(id), marked = chosen ? picked : !isMobile() && state.letter === id
   const pressed = chosen ? html`aria-pressed="${String(picked)}"` : marked && html`aria-current="true"`
   return html`<div class="row ${marked && 'sel'} ${unread && 'unread'}">
- <button type="button" data-do="${(chosen ? 'toggle:' : 'read:') + id}" class="openMail" ${pressed} ${unread && html`aria-description="Unread"`}>${chosen ? html`<i class="selector">${ic(picked ? 'square-check' : 'square')}</i>` : avatar({ address: people[0]?.address, name }, 39)}<span class="summary"><span class="from"><strong>${out && 'To: '}${name}</strong><time>${stamp(letter)}</time></span><span class="subject">${attachmentNames?.length > 0 && ic('paperclip', 14)}${failed ? 'This letter failed its check' : subject || '(No subject)'}</span><span class="snippet">${failed ? 'It is kept, and cannot be shown.' : plain(snippet ?? '')}</span></span></button>${tool('star:' + id, 'star', star ? 'Remove star' : 'Star message', star ? 'gold' : '')}</div>`
+ <button type="button" data-do="${(chosen ? 'toggle:' : 'read:') + id}" class="openMail" ${pressed} ${unread && html`aria-description="Unread"`}>${chosen ? html`<i class="selector">${ic(picked ? 'square-check' : 'square')}</i>` : avatar({ address: people[0]?.address, name }, 39)}<span class="summary"><span class="from"><strong>${out && 'To: '}${name}</strong><time>${stamp(letter)}</time></span><span class="subject">${attachmentNames?.length > 0 && ic('paperclip', 14)}${failed ? 'This letter failed its check' : visible(subject) || '(No subject)'}</span><span class="snippet">${failed ? 'It is kept, and cannot be shown.' : visible(plain(snippet ?? ''))}</span></span></button>${tool('star:' + id, 'star', star ? 'Remove star' : 'Star message', star ? 'gold' : '')}</div>`
 }
 
 /** What stands in a list without letters. */
@@ -141,11 +141,11 @@ async function tell(answer, count, text, restored = () => {}) {
     return
   }
   if (done.length === count && !text) return
-  toast(done.length === count ? text : `${done.length} of ${count} letters updated`, () => {
+  toast(done.length === count ? text : `${done.length} of ${count} letters updated`, undo.size > 0 && (() => {
     tell(store.update(undo), undo.size)
     restored()
     refresh()
-  })
+  }))
 }
 
 /** Leaves the open letter when the change took it out of the list. */
@@ -210,7 +210,7 @@ onAction('filter', only => {
 onAction('filters', () => show('Inbox tools', html`${option('oriFind', 'sparkles', 'Find with Ori')}${option('rules', 'list-filter', 'Mail rules')}${option('alerts', 'mail-check', 'Notifications')}${option('check', 'refresh-cw', 'Check mail')}${option('findTools', 'search', 'Advanced search')}${option('beginBatch', 'square-check', 'Select messages')}${option('filter:all', 'mail', 'All messages', !state.only)}${option('filter:unread', 'mail-open', 'Unread only', state.only === 'unread')}${option('filter:starred', 'star', 'Starred only', state.only === 'starred')}`, 'compact'))
 onAction('check', () => {
   const mine = store
-  store.connect().then(() => { if (mine === store && !store.trouble) toast('Your mail is up to date') })
+  store.check().then(() => { if (mine === store && !store.trouble) toast('Your mail is up to date') })
 })
 
 onAction('addLabel', () => show('Create label', html`<form id="labelForm">${field('Name', 'name', '', 'text', html`required maxlength="25"`)}<div class="foot">${submit('Create label')}</div></form>`))

@@ -1,6 +1,6 @@
 // The window around the screens: header, navigation, panes and the divider, as the prototype draws them (`client.js`).
 import { html, put, swap } from '../ui/html.js'
-import { avatar, brand, btn, colors, ic, illustration, ori, scene, tool } from '../ui/parts.js'
+import { avatar, brand, btn, colors, ic, illustration, ori, scene, tool, visible } from '../ui/parts.js'
 import { daynum, fmt, monthGrid, today } from '../ui/dates.js'
 import { pane } from './registry.js'
 import { state } from './state.js'
@@ -16,7 +16,7 @@ const handset = () => ['ios', 'android'].includes(state.platform)
 export const isMobile = () => handset() || innerWidth < 800
 export const isCompact = () => innerWidth < 1090
 export const createAction = () => createActions[state.view]
-export const labels = () => state.mailboxes.filter(box => box.role === null)
+export const labels = () => state.mailboxes.filter(box => box.role === null).map(box => ({ ...box, name: visible(box.name) }))
 export const platformIcon = p => p === 'web' ? 'globe' : ['android', 'ios'].includes(p) ? 'smartphone' : 'monitor'
 const monthTitle = () => fmt(state.day, { month: 'long', year: 'numeric' })
 

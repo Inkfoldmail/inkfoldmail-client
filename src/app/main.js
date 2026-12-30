@@ -71,7 +71,7 @@ function listen() {
   })
   document.addEventListener('input', e => {
     if (e.target.id !== 'search') return
-    change({ query: e.target.value, letter: null })
+    change({ query: e.target.value.trim() && e.target.value, letter: null }) // only white space is no search
     renderSearch()
   })
   document.addEventListener('keydown', e => {

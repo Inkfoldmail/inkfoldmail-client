@@ -380,3 +380,154 @@ test('after the end of the session nothing is held, nothing is asked and nothing
   assert.equal(store.find(first), undefined)
   assert.deepEqual(store.rows(), [])
 })
+
+test('an error that is no answer of the server takes the change back, says that it is not known, and is reported', async t => {
+  const reports = []
+  globalThis.reportError = e => reports.push(e.message)
+  t.after(() => { delete globalThis.reportError })
+  let broken = true
+  const breaks = (fake, name) => args => { if (broken) return Promise.reject(new Error('a bug in ' + name)); return fake.port[name](args) }
+  const { store } = await open({}, {}, fake => ({ encryptedEmailSet: breaks(fake, 'encryptedEmailSet'), mailboxSet: breaks(fake, 'mailboxSet') }))
+  const [first] = ids(store)
+  const answer = store.mark([first], '$flagged', true)
+  assert.equal(store.find(first).keywords.$flagged, true)
+  assert.deepEqual(await answer, { done: [], problem: 'notKnown', undo: new Map() })
+  assert.equal(store.find(first).keywords.$flagged, undefined)
+  assert.equal(await store.createLabel('Bills'), 'notKnown')
+  assert.deepEqual(reports, ['a bug in encryptedEmailSet', 'a bug in mailboxSet'])
+  broken = false
+  assert.deepEqual((await store.mark([first], '$flagged', true)).done, [first])
+})
+
+test('an error that is no answer of the server, while the letters are brought up to date, leaves no change and no rejection behind', async t => {
+  const reports = []
+  globalThis.reportError = e => reports.push(e.message)
+  t.after(() => { delete globalThis.reportError })
+  let broken = false
+  const { store } = await open({}, {}, fake => ({ encryptedEmailChanges: args => broken ? Promise.reject(new Error('a bug')) : fake.port.encryptedEmailChanges(args) }))
+  const [first] = ids(store)
+  broken = true
+  assert.deepEqual((await store.mark([first], '$flagged', true)).done, [first])
+  await store.connect()
+  assert.ok(store.trouble)
+  assert.deepEqual(reports, ['a bug', 'a bug'])
+  broken = false
+  await store.connect()
+  assert.equal(store.trouble, null)
+})
+
+for (const end of ['no news', 'news that ended with 1008']) test(`checking the mail asks for the folders again: ${end}`, async () => {
+  const { fake, store } = await open()
+  if (end === 'no news') { fake.capability('news', false); await store.connect() } else {
+    const other = fake.port.newsOpen({ dataTypes: null, onChange() {} })
+    await settle()
+    ;(await other).close()
+  }
+  fake.deliver({ from: { name: 'Mia', address: 'mia@example.org' }, subject: 'Hello', text: 'Hi' })
+  await fake.device('2'.repeat(32)).mailboxSet({ create: { new: { name: 'Bills', sort: 9 } } })
+  await settle()
+  assert.deepEqual([store.rows().length, state.mailboxes.some(box => box.name === 'Bills')], [11, false])
+  await store.check()
+  assert.deepEqual([store.rows().length, state.mailboxes.some(box => box.name === 'Bills'), store.trouble], [12, true, null])
+})
+
+test('a check whose folders do not come is trouble', async () => {
+  const { fake, store } = await open()
+  fake.refuse('mailboxGet', 'rateLimit', { retryAfter: 5 })
+  await store.check()
+  assert.equal(store.trouble, 'rateLimit')
+})
+
+test('a socket that closes at once is opened ever more slowly, up to 5 minutes, and soon again after one that stayed open', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const pass = async ms => { for (let i = 0; i < 40; i++) { t.mock.timers.tick(i ? 0 : ms); await new Promise(setImmediate) } }
+  const fake = createFake(), opened = []
+  let close = null, atOnce = true
+  const newsOpen = async ({ onClose }) => {
+    opened.push(Date.now())
+    close = onClose
+    if (atOnce) queueMicrotask(() => onClose({ code: 1006 }))
+    return { close() {} }
+  }
+  change({ view: 'mail', folder: 'Inbox', query: '', only: '', letter: null, mailboxes: (await fake.port.mailboxGet({ ids: null })).list })
+  const store = createStore({ ...fake.port, newsOpen }, { changed() { store.ensure() }, async navigate() {} })
+  stores.push(store)
+  store.connect()
+  await pass(0)
+  assert.deepEqual([store.trouble, store.rows().length], [null, 11], 'the server answers, so the letters are there')
+  for (let i = 0; i < 1300; i++) await pass(1000)
+  const waits = opened.slice(1).map((at, i) => Math.round((at - opened[i]) / 1000))
+  assert.deepEqual(waits.slice(0, 10), [2, 4, 8, 16, 32, 64, 128, 256, 300, 300])
+  atOnce = false
+  await pass(300_000)
+  const before = opened.length
+  await pass(60_000)
+  close({ code: 1006 })
+  await pass(0)
+  await pass(2_000)
+  assert.equal(opened.length, before + 1)
+  close({ code: 1008 })
+  await pass(0)
+  await pass(600_000)
+  assert.equal(opened.length, before + 1, 'news that the server ended are not opened again')
+})
+
+test('nothing is asked before the folders are there, also not for a search', async () => {
+  const fake = createFake(), calls = []
+  const port = Object.fromEntries(Object.entries(fake.port).map(([name, run]) => [name, args => { calls.push(name); return run(args) }]))
+  change({ view: 'mail', folder: 'Inbox', query: 'kyoto', only: '', letter: null, mailboxes: [] })
+  const store = createStore(port, { changed() { store.ensure() }, async navigate() {} })
+  stores.push(store)
+  store.ensure()
+  store.more()
+  await settle()
+  assert.deepEqual([calls, store.loaded, store.rows()], [[], false, []])
+  change({ mailboxes: (await fake.port.mailboxGet({ ids: null })).list })
+  store.ensure()
+  await settle()
+  assert.ok(calls.includes('newsOpen') && store.rows().length > 0)
+})
+
+test('a change that ran on a server that no longer knows the changes counts as done, and there is no way back', async () => {
+  const { fake, store } = await open()
+  const [first, second] = ids(store)
+  fake.refuse('encryptedEmailChanges', 'cannotCalculateChanges')
+  assert.deepEqual(await store.mark([first, second], '$flagged', true), { done: [first, second], problem: null, undo: new Map() })
+})
+
+test('letters go only into folders', async () => {
+  const { store, sets } = await open()
+  const [first] = ids(store)
+  for (const place of [label('Travel'), 'Snoozed', 'Starred', 'toString']) assert.deepEqual((await store.move([first], place)).done, [], place)
+  assert.deepEqual([sets(), state.mailboxes.some(box => box.name === 'Snoozed')], [[], false])
+})
+
+test('a letter that was destroyed leaves the list', async () => {
+  let gone = []
+  const { store } = await open({}, {}, fake => ({ encryptedEmailChanges: async args => ({ ...await fake.port.encryptedEmailChanges(args), destroyed: gone }) }))
+  const [first] = ids(store)
+  gone = [first]
+  await store.check()
+  assert.deepEqual([store.rows().length, store.find(first)], [10, undefined])
+})
+
+test('an old socket is closed before a new one is opened, and one that opens after the end is closed', async () => {
+  let open_ = 0, hold = null
+  const { store } = await open({}, {}, fake => ({ newsOpen: async args => {
+    await hold
+    const { close } = await fake.port.newsOpen(args)
+    open_++
+    return { close() { open_--; close() } }
+  } }))
+  assert.equal(open_, 1)
+  await store.connect()
+  assert.equal(open_, 1)
+  let go
+  hold = new Promise(done => { go = done })
+  const late = store.connect()
+  await settle()
+  store.end()
+  go()
+  await late
+  assert.equal(open_, 0)
+})
