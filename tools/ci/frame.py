@@ -278,14 +278,14 @@ def still(page, region, what):
 
 
 def still_sees_motion(browser):
-    """The check of the check: a box that grows with every frame is not still, and the same box at rest is."""
+    """The check of the check: a box that changes its colour with every frame is not still, and the same box at rest is."""
     page = window(browser, 100, 100)
     page.set_content('<div id="stage"><p style="width:9px;height:9px;background:red"></p></div>')
     first, second = still(page, '#stage', 'a box')
     assert first == second, 'a box at rest counts as moving'
-    page.evaluate("()=>{const p=document.querySelector('p'),grow=()=>{p.style.width=p.offsetWidth+1+'px';requestAnimationFrame(grow)};grow()}")
+    page.evaluate("()=>{let n=0;const p=document.querySelector('p'),next=()=>{n++;p.style.background=`rgb(${n%256} ${n>>8} 0)`;requestAnimationFrame(next)};next()}")
     first, second = still(page, '#stage', 'a box')
-    assert first != second, 'a box that grows counts as still'
+    assert first != second, 'a box that changes counts as still'
     page.close()
 
 
