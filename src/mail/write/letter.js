@@ -60,7 +60,7 @@ const STATES = {
   sending: ['Being sent', 'Being sent. We do not know yet whether it went out.'],
   delivered: ['Sent'],
   canceled: ['Canceled'],
-  unknown: ['Unknown', 'Nobody can tell whether this letter went out.'],
+  unknown: ['Unknown', 'Unknown: nobody can tell whether this letter went out.'],
   keyExpired: ['Not sent', 'Not sent: it waited too long.'],
   refused: ['Not sent', 'Not sent: your mail server refused it.'],
   undelivered: ['Not everyone got it', 'At least one person did not get this letter. We cannot show yet who.'],

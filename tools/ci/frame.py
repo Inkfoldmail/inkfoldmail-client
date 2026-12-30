@@ -358,7 +358,7 @@ def sending(browser, origin, errors):
     known('Being sent. We do not know yet whether it went out.', False)
     assert page.query_selector('[data-do^=undoSend]') is None
     play('unknown')
-    known('Nobody can tell whether this letter went out.', True)
+    known('Unknown: nobody can tell whether this letter went out.', True)
     shot('unknown')
     first = page.evaluate('submissions()')[0]['id']
     page.focus('[data-do^="sendAgain:"]')
@@ -376,8 +376,6 @@ def sending(browser, origin, errors):
     assert len(ids) == 2 and first in ids, 'the letter was not sent again with a new id'
     page.click(f'[data-do="openOwn:{first}"]')
     known('You sent it again.', False)
-    # Two letters of the server's own list are not needed here; the two of this device stand in Sent.
-    page.evaluate('fake.advance(60)')
     for end, text, again in ((('delivered', None), 'Sent.', False), (('failed', 'refused'), 'Not sent: your mail server refused it.', True),
                              (('failed', 'undelivered'), 'At least one person did not get this letter.', False)):
         begin()
