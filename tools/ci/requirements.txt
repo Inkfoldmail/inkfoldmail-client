@@ -1,0 +1,5 @@
+# CI only, for Python 3.14 on x86-64 Linux: one wheel each. The page has no Python dependency.
+# This Playwright release fixes the Chromium build; .github/workflows/ci.yml checks its version.
+playwright==1.66.1 --hash=sha256:e7914239af3b60589b8f6c19ee6fb04a9d65ee094d1be30e7e839f5e71440aa7
+# Playwright cannot be installed without greenlet, and pip's hash mode wants it listed.
+greenlet==3.5.6 --hash=sha256:9a09d59bef1db94f384b5bcc2d523694d338f3df6b757aeeaf7baca5d0c0be88
