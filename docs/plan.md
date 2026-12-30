@@ -164,6 +164,11 @@ texts are proposals.
 | The courier (`send`, `incoming`) | "Undo send", "Inkfoldmail · Demo delivery" | As above. C04 has the flight; the line under it comes from C07 and C14 | "Undo", and the state that is known |
 | A pane or a button whose card is not built (C04) | Nothing: the prototype has them all | It would be an empty window. Goes away with the last card | "Not built yet", "This screen comes with a later card." |
 | The folders do not load (C04) | Nothing: it has no server | The member would see no labels and not know why | "Your folders could not be loaded" |
+| Lists (C05): the button beside "Inbox", and "Inbox tools" | "Check mail · Receive a demo letter", "Receive a demo letter" | It asks the server; nothing is invented | "Check mail". After it: "Your mail is up to date" |
+| Lists (C05): "Message actions" of a sent letter | "Receive a demo reply" | A demonstration | The line goes |
+| Lists (C05): no connection | Nothing: it has no server | The member would take an empty or an old list for the truth | "No connection" or "Your letters could not be loaded", "Your letters come as soon as your server answers.", "Please try again in a moment.", "Try again" |
+| Lists (C05): a change that failed | Nothing | It is put back, and the member has to know | "Your server refused the change", "No answer from your server. The change may not be saved", "2 of 3 letters updated"; for a label "There is no room for another label", "Your server refused the label", "No answer from your server. Look for the label before you try again" |
+| Lists (C05): a letter that failed its check | Nothing | It stays in the list, and none of its words is shown | "Unknown sender", "This letter failed its check", "It is kept, and cannot be shown." |
 | `two-step`, `verify`, `token`, `security` | "Two-step verification", "App passwords", "Encrypt body" | In conflict with the design (N7, N8, N9) | **No change before the CEO's answer** |
 
 New texts never call the mail "end-to-end encrypted" (`ui-endpoints.md`, line 55). The prototype does not use that phrase

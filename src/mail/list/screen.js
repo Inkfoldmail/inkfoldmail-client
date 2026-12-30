@@ -22,6 +22,7 @@ onStart(port => {
     changed() { if (state.view === 'mail') refresh() },
     navigate: () => navigate(port),
   })
+  store?.end()
   store = open()
   onForget(() => {
     store.end()
@@ -113,7 +114,7 @@ function draw(above) {
   const title = query ? 'Search results' : labels().find(l => l.id === folder)?.name ?? folder
   const trouble = store?.trouble
   const again = trouble && html`<div class="queueNote" role="status">${ic('wifi', 18)}<span>${troubleTitle()}</span>${btn('check', 'Try again', 'textlink')}</div>`
-  const nothing = !above && rows.length === 0 && (loaded ? emptyPlace() : trouble && illustration(troubleTitle(), 'They come as soon as your server answers.', 'kura', 'check', 'Try again'))
+  const nothing = !above && rows.length === 0 && (loaded ? emptyPlace() : trouble && illustration(troubleTitle(), store.trouble === 'notKnown' ? 'Your letters come as soon as your server answers.' : 'Please try again in a moment.', 'kura', 'check', 'Try again'))
   return html`<section class="inbox pane"><div class="listhead mailhead"><h1 title="${title}"><button class="accountTitle" data-do="accounts" aria-label="Switch inbox"><span>${title}</span>${ic('chevron-down', 16)}</button></h1>${inbox && html`<span class="count" aria-label="${unread} unread">${unread}</span>`}<div class="actions">${tool('check', 'refresh-cw', 'Check mail')}${tool('filters', 'list-filter', 'Inbox tools')}${mobile && createButton('mobileCreate primary')}</div></div>${mobile && find()}${chosen ? batchBar(rows) : quickFilters()}<div class="scroll mails" aria-busy="${String(!loaded && !trouble)}">${above}${(rows.length > 0 || above || loaded) && again}${rows.map(row)}${nothing}</div></section>`
 }
 onPane('mail.list', draw)

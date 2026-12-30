@@ -248,6 +248,26 @@ def wait_for_pictures(*pages):
     for page in pages: until(page, '[...document.images].every(i=>i.complete)')
 
 
+def same(pages, pictures, region, what, errors, moving=False):
+    """Compares one region of the client's window and the prototype's. With motion on there are no pictures to compare."""
+    ours, theirs = pages
+    # Every animation of the styles, one second after its start.
+    for page in pages: page.evaluate('document.getAnimations().forEach(a=>{a.pause();a.currentTime=1000})')
+    a, b = ours.evaluate(BOXES, region), theirs.evaluate(BOXES, region)
+    first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
+    assert a == b, f'{what} differs: {first}'
+    if moving: return
+    for page in pages: page.evaluate(AFRESH)
+    x, y = (page.locator(region).first.screenshot() for page in pages)
+    far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
+    if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
+    if far > LIMIT or count > PIXELS:
+        if shots:
+            (shots / 'client.png').write_bytes(x)
+            (shots / 'prototype.png').write_bytes(y)
+        errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
+
+
 def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=False):
     """Compares one screen and what opens from it. Returns the number of regions. With motion on there are no pictures to compare."""
     platform, width, height, view, parts = screen
@@ -259,23 +279,8 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
 
     def both(region, step=''):
         nonlocal regions
-        what = f'{name} {step} {region}'
-        # Every animation of the styles, one second after its start.
-        for page in pages: page.evaluate('document.getAnimations().forEach(a=>{a.pause();a.currentTime=1000})')
-        a, b = ours.evaluate(BOXES, region), theirs.evaluate(BOXES, region)
-        first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
-        assert a == b, f'{what} differs: {first}'
+        same(pages, pictures, region, f'{name} {step} {region}', errors, moving)
         regions += 1
-        if moving: return
-        for page in pages: page.evaluate(AFRESH)
-        x, y = (page.locator(region).first.screenshot() for page in pages)
-        far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
-        if far > LIMIT or count > PIXELS:
-            if shots:
-                (shots / 'client.png').write_bytes(x)
-                (shots / 'prototype.png').write_bytes(y)
-            errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
 
     def rest(page):
         page.mouse.move(0, 0)
@@ -342,6 +347,167 @@ def compare(browser, client, proto, errors):
     print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
 
+# --- C05: the lists of letters
+
+# Name, the commands for the client and for the prototype where they differ, and the region. A command is what a button's `data-do` has.
+LISTS = [
+    ('inbox', [], [], '.inbox'), ('unread', ['filter:unread'], None, '.inbox'), ('starred only', ['filter:starred'], None, '.inbox'),
+    ('nothing starred', ['folder:Sent', 'filter:starred'], None, '.inbox'),
+    *[(folder, ['folder:' + folder], None, '.inbox') for folder in ('Starred', 'Sent', 'Archive', 'Trash', 'Spam', 'Snoozed', 'Scheduled', 'Drafts')],
+    ('Travel', ['folder:m9'], ['folder:L2'], '.inbox'), ('Keepsakes', ['folder:mA'], ['folder:L3'], '.inbox'),
+    ('bulk', ['beginBatch', 'toggle:eE', 'toggle:eC'], ['beginBatch', 'toggle:0', 'toggle:2'], '.inbox'),
+    ('all', ['beginBatch', 'all'], None, '.inbox'),
+    ('after a batch', ['beginBatch', 'toggle:eE', 'toggle:eC', 'batch:Archive'], ['beginBatch', 'toggle:0', 'toggle:2', 'batch:Archive'], '.inbox'),
+    ('the notice', ['beginBatch', 'toggle:eE', 'toggle:eC', 'batch:Archive'], ['beginBatch', 'toggle:0', 'toggle:2', 'batch:Archive'], '#notice'),
+    ('star', ['star:eE', 'star:eD'], ['star:0', 'star:1'], '.inbox'), ('move', ['move:Trash'], None, '.inbox'),
+    ('add-label', ['addLabel'], None, '.dialog'), ('actions', ['more'], None, '.dialog'), ('tools', ['filters'], None, '.dialog'),
+]
+LIST_WINDOWS = [('web', 1440, 920), ('web', 1000, 800), ('web', 360, 780), ('ios', 390, 844)]
+CLIENT = "cmd=>import('/app/main.js').then(m=>m.action(cmd))"
+# Two texts of the prototype speak of its demonstration; they are in the list of changed texts in section b of the plan. The buttons
+# below a letter are C06's, and they move the notice.
+WITHOUT_DEMO = """()=>{
+ const check=document.querySelector('.mailhead [data-do=receive]');if(check)check.ariaLabel='Check mail'
+ for(const e of document.querySelectorAll('.option[data-do=receive]'))e.lastChild.textContent='Check mail'
+ document.querySelector('.replies')?.remove()
+}"""
+
+
+def lists(browser, client, proto, errors):
+    regions, pictures = 0, browser.new_page()
+    for dark in (False, True):
+        for platform, width, height in LIST_WINDOWS:
+            pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce', timezone_id='UTC') for _ in range(2)]
+            ours, theirs = pages
+            watch(ours, client, errors)
+            for page in pages: page.clock.set_fixed_time('2026-04-08T12:00:00Z')
+            for name, mine, other, region in LISTS:
+                for page, origin in ((ours, client), (theirs, proto + 'index.html')):
+                    page.goto(origin + f'?platform={platform}&view=mail' + ('&theme=dark' if dark else ''))
+                    ready(page)
+                    # A notice goes away by itself after four seconds. Here it stays until it is taken out of the picture below.
+                    page.evaluate("()=>{const real=setTimeout;window.setTimeout=(run,ms,...more)=>ms>=4000?0:real(run,ms,...more)}")
+                ours.wait_for_selector('.mails .row')
+                # The draft is C07's. On a narrow window the client opens no letter by itself, and these two act on the open one.
+                theirs.evaluate("mail=mail.filter(m=>m.box!=='Drafts');render()")
+                if ours.evaluate("document.body.classList.contains('mobile')") and name in ('actions', 'move'):
+                    ours.evaluate("import('/app/state.js').then(s=>s.change({letter:'eE'}))")
+                for step in mine:
+                    ours.evaluate(CLIENT, step)
+                    until(ours, "document.querySelector('.mails').ariaBusy!=='true'")
+                for step in mine if other is None else other: theirs.evaluate('cmd=>action(cmd)', step)
+                theirs.evaluate(WITHOUT_DEMO)
+                if name in ('after a batch', 'move', 'the notice'): ours.wait_for_selector('#notice div')
+                for page in pages:
+                    if region != '#notice': page.evaluate("document.querySelector('#notice').replaceChildren()")
+                    page.mouse.move(0, 0)
+                    page.evaluate('document.activeElement.blur()')
+                if shots: ours.screenshot(path=shots / f'list-{platform}-{width}-{"dark" if dark else "light"}-{name}.png')
+                # The letter is C06's, and it shows through at the corners of a dialog and of the notice.
+                if region != '.inbox':
+                    for page in pages: page.evaluate("document.querySelector('.panes').style.visibility='hidden'")
+                wait_for_pictures(*pages)
+                look = f'{platform} {width} {"dark" if dark else "light"} {name}'
+                same(pages, pictures, region, look, errors)
+                assert ours.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'{look}: scrolls sideways'
+                regions += 1
+            for page in pages: page.close()
+    want = 2 * len(LIST_WINDOWS) * 23
+    assert regions == want, f'{regions} lists were compared, not {want}'
+    print(f'lists: {regions} regions compared with the prototype, with the same limits')
+
+
+# Another device of the same member, and the connection: the check plays them on a pretend server of its own.
+OWN_SERVER = """()=>Promise.all([import('/fake/fake.js'),import('/app/registry.js'),import('/app/main.js')]).then(async([{createFake},{startCards},{loadNavigation}])=>{
+ window.server=createFake();window.phone=server.device('2'.repeat(32));startCards(server.port);await loadNavigation(server.port)
+})"""
+
+
+def letters(browser, origin, errors):
+    page = browser.new_page(viewport={'width': 1440, 'height': 920}, timezone_id='UTC')
+    watch(page, origin, errors)
+    key = page.keyboard.press
+    rows = "document.querySelectorAll('.mails .row').length"
+
+    def opened():
+        page.goto(origin)
+        ready(page)
+        page.evaluate(OWN_SERVER)
+        until(page, rows + '===11')
+
+    def focus(want, what):
+        until(page, f"{ACTIVE}==={want!r}", 5)
+        page.wait_for_timeout(100)  # an answer of the server draws again
+        got = page.evaluate(ACTIVE)
+        assert got == want, f'{what}: the focus is on {got}, not on {want}'
+    opened()
+    page.focus('[data-do="star:eE"]')
+    key('Enter')
+    page.wait_for_selector('[data-do="star:eE"].gold')
+    focus('star:eE', 'after a star')
+    # Choosing many by keyboard, moving them and taking it back.
+    page.focus('[data-do=beginBatch]')
+    key('Enter')
+    page.wait_for_selector('.batch')
+    page.focus('[data-do="toggle:eE"]')
+    key('Space')
+    focus('toggle:eE', 'after choosing')
+    assert page.get_attribute('[data-do="toggle:eE"]', 'aria-pressed') == 'true'
+    page.focus('[data-do="batch:Trash"]')
+    key('Enter')
+    until(page, rows + '===10')
+    assert page.evaluate("document.activeElement!==document.body"), 'the focus is lost after a batch'
+    page.click('#notice [data-do=undo]')
+    until(page, rows + '===11')
+    # Another device.
+    page.focus('#search')
+    page.evaluate("phone.encryptedEmailSet({update:{eD:{'mailboxIds/m1':null,'mailboxIds/m5':true}}})")
+    until(page, rows + '===10')
+    focus('search', 'news while the member is in the search field')
+    page.evaluate("window.field=document.activeElement")
+    page.keyboard.type('kyoto')
+    page.evaluate("server.deliver({from:{name:'Mia',address:'mia@example.org'},subject:'About Kyoto',text:'Hi'})")
+    until(page, rows + '===3')
+    assert page.evaluate("document.activeElement===field&&field.value==='kyoto'"), 'news took the search field away'
+    key('Escape')
+    # A new label, with news while its dialog is open.
+    page.focus('[data-do=addLabel]')
+    key('Enter')
+    page.wait_for_selector('#labelForm')
+    page.keyboard.type('Bills')
+    page.evaluate("server.deliver({from:{name:'Mia',address:'mia@example.org'},subject:'Tea',text:'Hi'})")
+    until(page, rows + '===12')
+    assert page.input_value('#labelForm input') == 'Bills'
+    key('Enter')
+    until(page, "[...document.querySelectorAll('aside .label')].some(e=>e.innerText==='Bills')")
+    assert page.query_selector('.dialog') is None
+    focus('addLabel', 'after a new label')
+    # A refused change is put back and said.
+    page.evaluate("server.refuse('encryptedEmailSet','rateLimit',{retryAfter:5})")
+    page.click('[data-do="star:eC"]')
+    page.wait_for_selector('#notice div')
+    assert page.query_selector('[data-do="star:eC"].gold') is None
+    # No connection: the letters stay; a list that was never loaded says why it is empty; then all comes back.
+    page.evaluate('server.offline(true)')
+    page.wait_for_selector('.mails .queueNote')
+    assert page.evaluate(rows) == 12
+    for width, height, name in ((1440, 920, '1440'), (360, 780, '360')):
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_selector('.mails .queueNote')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        if shots: page.screenshot(path=shots / f'list-offline-{name}.png')
+        page.evaluate(CLIENT, 'folder:Archive')
+        page.wait_for_selector('.mails .empty [data-do=check]')
+        if shots: page.screenshot(path=shots / f'list-offline-empty-{name}.png')
+        page.evaluate(CLIENT, 'folder:Inbox')
+    page.set_viewport_size({'width': 1440, 'height': 920})
+    page.evaluate('server.offline(false)')
+    page.click('[data-do=check]')
+    until(page, "document.querySelector('.queueNote')===null")
+    page.close()
+    print('letters: star, batch, undo, label, another device, a refusal and no connection work, and the focus stays')
+
+
 if shots: shots.mkdir(parents=True, exist_ok=True)
 servers, errors = [], []
 try:
@@ -356,7 +522,9 @@ try:
         flight(browser, page_origin, errors)
         server, proto = serve(root / 'prototype')
         servers.append(server)
+        letters(browser, page_origin, errors)
         compare(browser, page_origin, proto, errors)
+        lists(browser, page_origin, proto, errors)
         browser.close()
 finally:
     for server in servers: server.shutdown()
