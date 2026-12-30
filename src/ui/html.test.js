@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { address, color, html, put, swap, trusted } from './html.js'
+import { address, color, html, link, put, swap, trusted } from './html.js'
 
 const HOSTILE = `"><img src=x onerror='alert(1)'>&amp;`
 const SAFE = '&quot;&gt;&lt;img src=x onerror=&#39;alert(1)&#39;&gt;&amp;amp;'
@@ -135,4 +135,14 @@ test('put and swap show only what html built', () => {
     }
   } finally { delete globalThis.document }
   assert.equal(el.innerHTML, 'before')
+})
+
+test('a link of a letter goes to the web or to mail, never into this window or to our own files', () => {
+  assert.equal(String(link('HTTPS://example.com/a')), 'https://example.com/a')
+  assert.equal(String(link('mailto:hana@example.com')), 'mailto:hana@example.com')
+  for (const bad of [' https://example.com/', '\u00a0https://example.com/', '\u0001https://example.com/', 'ht\ttps://example.com/', 'https:example.com', 'blob:https://example.com/1', 'style/assets/p1.webp', 'javascript:alert(1)', 'java\nscript:x', 'data:text/html,x', '//example.com/x', '#top', '', 'intent://x', 'file:///x']) assert.equal(link(bad), null, bad)
+})
+
+test('only letterFrame makes the document of a frame', () => {
+  for (const plain of ['<b>x</b>', address('https://example.com/'), null]) assert.throws(() => html`<iframe srcdoc="${plain}"></iframe>`, /srcdoc/)
 })

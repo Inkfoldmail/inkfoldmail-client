@@ -11,7 +11,8 @@ import { stamp } from './stamp.js'
 
 const $ = s => document.querySelector(s)
 
-let store = null
+/** The letters of this session. The reader (C06) draws and changes the open letter through it, too. */
+export let store = null
 /** The letters that are chosen together, or `null` when none are being chosen. */
 let chosen = null
 /** Which list was drawn last. */
@@ -104,10 +105,12 @@ function draw(above) {
   drawn = list
   store?.ensure()
   // On a narrow window the list is only seen after the letter is closed, so a letter that was read leaves the unread ones.
-  const rows = store?.rows(mobile ? null : state.letter) ?? [], loaded = store?.loaded
+  const before = state.list, rows = store?.rows(mobile ? null : state.letter) ?? [], loaded = store?.loaded
   if (chosen) chosen = new Set(rows.map(l => l.id).filter(id => chosen.has(id)))
   change({ list: Object.freeze(rows.map(l => l.id)) })
-  if (!mobile && !above && loaded && !state.list.includes(state.letter)) change({ letter: state.list[0] ?? null })
+  // One that was opened from elsewhere, such as from a conversation, was never in the list and stays.
+  const gone = !state.letter || (before.includes(state.letter) && !state.list.includes(state.letter))
+  if (!mobile && !above && loaded && gone) change({ letter: state.list[0] ?? null })
   queueMicrotask(fill)
 
   const inbox = folder === 'Inbox' && !query, unread = state.counts.Inbox ?? 0

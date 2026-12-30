@@ -305,6 +305,11 @@ export function createStore(core, { changed, navigate }) {
     /** As `connect`, and asks for the folders and numbers in any case. */
     check: () => connect({ all: true }),
     find,
+    /** As `find`, and asks the server for a letter that no list has loaded, such as one of a conversation. It throws what the port throws. */
+    open: async id => find(id) ?? inTurn(async () => {
+      await fetch([id])
+      return find(id)
+    }),
     update,
     get trouble() { return trouble },
     /** Whether the list on the screen has its first letters. */

@@ -22,7 +22,7 @@ class Markup {
   static is(value) { return typeof value === 'object' && value !== null && #text in value }
 }
 
-/** A value that `address` or `color` looked at. */
+/** A value that `address`, `color` or `letterFrame` looked at. */
 class Checked {
   #kind
   #text
@@ -55,8 +55,9 @@ function join(strings, values, start) {
   }
   const quoted = value => {
     if (Markup.is(value)) throw new TypeError(`${name} takes a value, not markup`)
-    // `srcdoc` is a whole page. C06 brings the one kind of value that it may take.
-    if (name === 'style' || name === 'srcdoc' || name.startsWith('on')) throw new TypeError(`${name} takes no value`)
+    if (name === 'style' || name.startsWith('on')) throw new TypeError(`${name} takes no value`)
+    // `srcdoc` is a whole page.
+    if (name === 'srcdoc' && !(Checked.is(value, 'letter') && out.length === from)) throw new TypeError('srcdoc takes no value but the one that letterFrame makes')
     if (ADDRESSES.includes(name) && !(Checked.is(value, 'address') && out.length === from)) throw new TypeError(`${name} takes one whole address() and no plain value`)
     if (name === 'data-style' && !Number.isFinite(value) && !Checked.is(value, 'color')) throw new TypeError('data-style takes numbers and color()')
   }
@@ -89,7 +90,7 @@ function join(strings, values, start) {
  * Builds HTML: html`<b title="${tip}">${text}</b>`. Every value is escaped, except markup from this function and lists, which are
  * taken entry by entry. A value stands between tags or inside quotes. In a tag and outside quotes only attributes from this function
  * may stand, after a space: html`<input ${html`required`}>`. An address (`href`, `src` and the like) takes only what `address` returned;
- * `style`, `srcdoc` and `on…` take no value.
+ * `style` and `on…` take no value, and `srcdoc` only the one of `letterFrame`.
  * Write `data-style="…"` for `style="…"`, which the page's policy blocks; `put` and `swap` set it. It takes numbers and `color`.
  * What does not fit is a `TypeError`.
  */
@@ -136,4 +137,85 @@ export function swap(el, markup) {
   box.innerHTML = built(markup)
   setStyles(box.content)
   el.replaceWith(box.content)
+}
+
+/**
+ * `address` for what a stranger wrote: the web and mail only, not our own files and nothing of this window. It looks at the text as it
+ * stands: white space or a control sign before or in the scheme refuses it.
+ */
+export const link = text => /^(https?:\/\/|mailto:)/i.test(text) ? address(text) : null
+
+// The policy of the frame's own document. It comes on top of the page's, so it can only forbid more: our own host, too, gets no request.
+const LETTER_HEAD = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"></head><body bgcolor="#ffffff" text="#19233d"><font face="sans-serif">`
+// What a cleaned letter can have. Everything else goes with its whole content, so a new element of the browsers is out until it is listed.
+const LETTER_ELEMENTS = ['a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'big', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'col', 'colgroup',
+  'dd', 'del', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'font', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'i', 'ins', 'kbd', 'li',
+  'main', 'mark', 'nav', 'ol', 'p', 'pre', 'q', 's', 'samp', 'section', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead',
+  'time', 'tr', 'tt', 'u', 'ul', 'var', 'wbr']
+/** Of these only the content stays: a newsletter can stand in a form as a whole. */
+const LETTER_WRAPPERS = ['button', 'fieldset', 'form', 'label', 'legend', 'map', 'picture']
+const LETTER_ATTRIBUTES = ['align', 'alt', 'border', 'cellpadding', 'cellspacing', 'colspan', 'dir', 'height', 'lang', 'nowrap', 'rowspan', 'size', 'start', 'title', 'valign', 'width']
+const LETTER_VOID = ['br', 'col', 'hr', 'img', 'wbr']
+const LETTER_PICTURE = /^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\r\n]+$/i
+const LETTER_LINKS = 100
+
+const escaped = text => text.replace(/[&<>"']/g, c => ESCAPES[c])
+
+/**
+ * Writes a letter anew from its parsed tree. Nothing of the letter's own markup is copied: a tag is written here or it is not there, and
+ * every text and value is escaped. So it does not matter how a frame would have read the original.
+ * @param {Node} root the parsed `body`. The parser has scripts off, as the frame has
+ * @param {boolean} pictures whether pictures inside the letter (`data:`) are shown
+ */
+export function cleanLetter(root, pictures) {
+  const links = []
+  let text = '', blocked = 0, empty = true
+  const walk = node => {
+    if (node.nodeType === 3) {
+      if (node.data.trim()) empty = false
+      text += escaped(node.data)
+    }
+    if (node.nodeType !== 1) return
+    const name = node.localName, value = key => node.getAttribute(key) ?? ''
+    if (name === 'a' || name === 'area') {
+      const to = link(value('href')), title = (node.textContent.trim() || value('alt') || node.querySelector('img')?.getAttribute('alt') || '').replace(/\s+/g, ' ').slice(0, 200)
+      if (to && links.length < LETTER_LINKS && !links.some(l => String(l.to) === String(to) && l.text === title)) links.push({ text: title, to })
+    }
+    const attributes = () => LETTER_ATTRIBUTES.filter(key => node.hasAttribute(key)).map(key => ` ${key}="${escaped(value(key))}"`).join('')
+    if (name === 'img') {
+      const src = value('src')
+      if (pictures && LETTER_PICTURE.test(src)) {
+        text += `<img src="${src}"${attributes()}>`
+        empty = false
+      } else {
+        if (/^\s*(https?:)?\/\//i.test(src || value('srcset'))) blocked++
+        text += escaped(value('alt'))
+      }
+      return
+    }
+    const listed = LETTER_ELEMENTS.includes(name)
+    if (!listed && !LETTER_WRAPPERS.includes(name)) return
+    if (listed) text += `<${name}${attributes()}>`
+    if (LETTER_VOID.includes(name)) return
+    node.childNodes.forEach(walk)
+    if (listed) text += `</${name}>`
+  }
+  root.childNodes.forEach(walk)
+  return { text, links, blocked, empty }
+}
+
+/**
+ * Shows the HTML of a letter. This is the one place for HTML that we did not write, and it never gets into our own document.
+ * Three walls hold it, and none may go because of the others: `cleanLetter`; `sandbox=""` (no script, no origin, no form, no window, no
+ * navigation of ours); and the policy above. Colours go as well: styles are blocked, and half of a letter's colours could be dark on dark.
+ * @returns {{frame: Markup, links: {text: string, to: Checked}[], blocked: number, empty: boolean}} a link does nothing inside the
+ *   frame, so `links` has the first 100 to show beside it; `blocked` counts the pictures that the letter wanted from the web
+ */
+export function letterFrame(source, pictures) {
+  const { text, ...rest } = cleanLetter(new DOMParser().parseFromString(source, 'text/html').body, pictures)  // the parser runs and loads nothing
+  const letter = new Checked('letter', LETTER_HEAD + text)
+  return {
+    ...rest,
+    frame: html`<iframe title="The letter" sandbox="" referrerpolicy="no-referrer" srcdoc="${letter}" data-style="display:block;box-sizing:border-box;width:100%;height:60vh;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>`,
+  }
 }
