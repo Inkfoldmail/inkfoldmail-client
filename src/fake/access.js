@@ -74,30 +74,30 @@ export function access(world, door) {
       world.listVersion++
       roomInList--
     }
-    block(id)
-    device.notRecorded = false
+    block(id, null)
   }
-  /** Revoked at the server; the signed list still has it. */
-  function block(id) {
+  /** Revoked at the server; with a reason the signed list still has it. */
+  function block(id, reason) {
     const device = world.devices.get(id), was = device.revoked
-    Object.assign(device, { revoked: true, notRecorded: true })
+    Object.assign(device, { revoked: true, notRecorded: reason })
     for (const app of world.apps) if (app.id === id) world.closeSocket(app)
     if (!was) world.web.gone(device)
   }
   /**
-   * With an app or the web device go all browsers (SCR-082, 1.7; SCR-071, 8). For an app that was revoked before, only those that the
-   * list could not record then.
+   * With an app go all browsers and the web device, whose key it knew; with the web device all browsers (SCR-082, 1.7 and 1.8; SCR-071,
+   * 8). For one that was revoked before, only what the list does not have yet. If the server alone had revoked it, no app has replaced
+   * the web device so far.
    */
   function reach(ids) {
     const from = ids.map(id => world.devices.get(id)).filter(d => d.kind !== 3 && listed().includes(d))
-    const browsers = listed().filter(b => b.kind === 3 && from.some(d => !d.revoked || b.revoked))
-    return [...new Set([...ids, ...browsers.map(b => b.id)])]
+    const more = listed().filter(b => b.kind !== 1 && from.some(d => !d.revoked || b.revoked || (b.kind === 2 && d.notRecorded === 'notSigned')))
+    return [...new Set([...ids, ...more.map(b => b.id)])]
   }
   /** Revokes all of them. The signed list records all or, without room, none (SCR-069, 6). Gives back those it does not have. */
   function revokeAll(ids) {
     const missing = ids.filter(id => listed().some(d => d.id === id))
     if (hasRoom(missing)) { missing.forEach(revoke); return [] }
-    missing.forEach(block)
+    missing.forEach(id => block(id, 'listFull'))
     return missing
   }
   const hasRoom = ids => ids.length <= roomInList
@@ -117,7 +117,7 @@ export function access(world, door) {
       const ids = [...new Set(args.ids ?? [...world.devices.keys()].sort())]
       return {
         list: ids.filter(id => world.devices.has(id)).map(id => {
-          const { name, created, revoked, notRecorded = false, kind } = world.devices.get(id)
+          const { name, created, revoked, notRecorded = null, kind } = world.devices.get(id)
           return { id, name, created, revoked, notRecorded, kind, current: id === app.id }
         }),
         notFound: ids.filter(id => !world.devices.has(id)),
@@ -144,9 +144,12 @@ export function access(world, door) {
         if (type) { answer.notRevoked[id] = { type }; continue }
         going.add(id)
       }
-      // The web device goes only with web access as a whole
       const all = reach([...going])
+      // A new web device takes the place of the old one, unless the member revokes that one itself
+      const place = listed().length - (hasRoom(all) ? all.filter(id => listed().some(d => d.id === id)).length : 0) < LIMITS.devices
+      const renewed = place ? world.web.renew(all.filter(id => !going.has(id))) : null
       answer.notRecorded = revokeAll(all)
+      if (renewed) add({}, renewed, 2)
       answer.revoked = all.filter(id => !answer.notRecorded.includes(id))
       return answer
     },
@@ -309,7 +312,11 @@ export function access(world, door) {
   return {
     functions,
     /** The server alone revokes: no app signs a list, so the list does not have it. */
-    revoke(id) { if (!world.devices.get(id).revoked) reach([id]).forEach(block) },
+    revoke(id) {
+      const { revoked, kind } = world.devices.get(id)
+      if (revoked) return
+      for (const one of reach([id])) if (one === id || kind !== 1 || world.devices.get(one).kind === 3) block(one, 'notSigned')
+    },
     list: { listed, add, reach, revokeAll, hasRoom, needsEdge, newId, draw, base64url },
     controls: {
       /** The text of the invite, the example of SCR-101. It is used already unless `createFake({ invited: true })` made the fake. */

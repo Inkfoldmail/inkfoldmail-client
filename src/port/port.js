@@ -35,6 +35,7 @@ export const LIMITS = Object.freeze({
   waitingSubmissions: 2_000,
   words: 24,
   webWords: 12,
+  webPasswordChars: 12,
   webSessions: 4,
   webRequestSeconds: 300,
   webIdleSeconds: 1_800,
@@ -62,7 +63,10 @@ export const LIMITS = Object.freeze({
  * From the client's own checks; nothing was sent, or nothing was believed:
  * - `wrongPassword`, `wrongWords`, `wrongDigits` (with `triesLeft`), `wrongText` (no invite, link or picture)
  * - `wrongPicture`: the picture is not the one of the page that waits. Nothing was handed over
- * - `keysChanged`: the member's reading keys are new. "Confirm this browser once more": begin again with `webLogin`
+ * - `keysChanged`: only on a page, and there on any call but `webBrowser` and `webLogin`, as `signedOut` can be. The member's reading keys
+ *   are new. "Your keys have changed. Confirm this browser once more": begin again with `webLogin`
+ * - `weakPassword`: a password that opens the web page needs at least 12 characters and is not a common one. Until ruled: the name, and
+ *   which calls say it
  * - `serverMismatch`: the server is not the one in the invite, link or sheet. There is no "continue anyway"
  * - `notChecked`: the letter has not passed its check
  * - `outOfTurn`: an earlier step is missing
@@ -166,8 +170,9 @@ export const newSubmissionId = () =>
  * @property {string|null} name opened; the server has `encName`
  * @property {number} created
  * @property {boolean} revoked the server's word
- * @property {boolean} notRecorded revoked at the server, and the member's signed list of devices still has it: the list was full, or the
- *   server revoked the device by itself. Every device sees it
+ * @property {'listFull'|'notSigned'|null} notRecorded revoked at the server, and the member's signed list of devices still has it.
+ *   `listFull`: the list had no room; tell the member. `notSigned`: the server revoked it by itself, and no app has signed a new list
+ *   yet; do not say that the list is full. Every device sees it. Until ruled: who signs the list then
  * @property {1|2|3} kind 1 an app, 2 the web device, 3 a remembered browser
  * @property {boolean} current whether it is the device that asks
  */
@@ -195,7 +200,8 @@ export const newSubmissionId = () =>
  * @property {string} name
  * @property {string} address
  * @property {{uploadBytes: number, entries: number, holdSeconds: number}} limits the server's, so they win over `LIMITS`
- * @property {{sending: boolean, news: boolean, administration: boolean}} capabilities what this server has. Hide the screens of a `false`
+ * @property {{sending: boolean, news: boolean, web: boolean, administration: boolean}} capabilities what this server has. Hide the screens
+ *   of a `false`. `web`: it has a name for the page in the browser. Until ruled: how a client learns that, and the page's address
  */
 
 /**
@@ -230,7 +236,9 @@ export const newSubmissionId = () =>
  * @property {(a: {ids: string[]|null}) => Promise<{list: Device[], notFound: string[]}>} deviceGet
  * @property {(a: {update: Record<string, {name: string|null}>}) => Promise<SetAnswer>} deviceSet
  * @property {(a: {ids: string[]}) => Promise<{revoked: string[], notRecorded: string[], notRevoked: Record<string, SetError>}>} deviceRevoke
- *   1 to 16 ids. With an app go all remembered browsers, and the web words are void; they stand in the answer too. `notRecorded`: blocked at the server, but the member's signed list of devices is full and could not record it. Say so
+ *   1 to 16 ids. With an app go all remembered browsers and the web device, which
+ *   stand in the answer too; the web words are void. A new web device takes the old one's place, and web access stays on. Until ruled.
+ *   `notRecorded`: blocked at the server, but the member's signed list of devices is full and could not record it. Say so
  *
  * @property {(a: {ids: string[]|null}) => Promise<{list: {id: 'singleton', used: number, hardLimit: number}[], notFound: string[]}>} quotaGet
  *   "Storage used", in bytes. Sizes are rounded up for privacy, so never show a sum of letter sizes beside it
@@ -265,7 +273,7 @@ export const newSubmissionId = () =>
  *   `notRecorded` as in `deviceRevoke`. Ends every login of the account. Then `login`. `stateMismatch`: begin again with `recoveryWrap`.
  *   The web device and every browser are always revoked too, whether `revoke` names them or not, and web access is off afterwards
  *
- * Mail in the browser. A page has these and the calls for mail; what belongs to an app is `notFound` or `forbidden` there.
+ * Mail in the browser. The port of a page lacks every function of an app (`APP_ONLY`).
  * @property {() => Promise<{canRemember: boolean, known: boolean}>} webBrowser page. Nothing is sent. `canRemember` false: offer only
  *   "forget me". `known`: this browser has an entry from an earlier login. After `signedOut` it tells "you were signed out" from
  *   "this browser does not know you"
@@ -274,21 +282,26 @@ export const newSubmissionId = () =>
  *   a newer login of the account ends it. `loginFailed` never says why: name, password, or web access is off
  * @property {(a?: {words?: string[]}) => Promise<{state: 'waiting'}|{state: 'signedIn', remembered: boolean}>} webCollect page, every 2 s.
  *   With web words once, and with the twelve words; never store or log them. `remembered` is what the app allowed.
- *   `keyNotAccepted`: refused, replaced by a newer login, or out of time; begin again
- * @property {() => Promise<{list: {id: string, begun: number, used: number, remembered: boolean, resting: boolean, current: boolean}[]}>} webSessions
+ *   `keyNotAccepted`: refused, replaced by a newer login, or out of time. Show one sentence, "start again", and branch no finer. Until ruled
+ * @property {() => Promise<{list: {id: string, begun: number, used: number, remembered: boolean, resting: boolean,
+ *   forWords: boolean, current: boolean}[]}>} webSessions
  *   page and app. The remembered browsers and the open sessions that forget. A resting one is signed out and still a trusted device: a
- *   computer that is lost, sold or given away has to be revoked with `deviceRevoke`
+ *   computer that is lost, sold or given away has to be revoked with `deviceRevoke`.
+ *   `forWords`: the browser made ahead for the web words. Say before it is revoked that the words become void with it; ending it leaves them
  * @property {(a: {ids: string[]}) => Promise<Done>} webEnd page and app. 1 to 16 ids. A session that forgets is gone, a remembered browser
  *   rests. Other ids are passed over
  * @property {() => Promise<{on: boolean}>} webAccess app
- * @property {(a: {on: boolean}) => Promise<{done: true, notRecorded: string[]}>} webAccessSet app. Show the warning of SCR-082, part 5, before
- *   it is switched on. Off revokes every browser and voids the web words. `notRecorded` as in `deviceRevoke`
- * @property {() => Promise<{words: string[], notRecorded: string[]}>} webWordsMake app. Twelve web words, shown once. Never store or log
+ * @property {(a: {on: boolean}) => Promise<{done: true, notRecorded: string[]}>} webAccessSet app. Until ruled: on
+ *   needs a login of the last 15 minutes, `forbidden`; off needs none. `notFound`: the server has no web name. Show the
+ *   warning of SCR-082, part 5, before it is switched on. Off revokes every browser and voids the web words. `notRecorded` as in `deviceRevoke`
+ * @property {() => Promise<{words: string[], notRecorded: string[]}>} webWordsMake app. Twelve web words, shown once. Until
+ *   ruled: needs a login of the last 15 minutes, `forbidden`; `notFound` if web access is off. Never store or log
  *   them. The old ones and the browser that used them are void
  * @property {(a: {picture: string}) => Promise<{remember: boolean, known: boolean, time: number}>} webRequest app: reads the page's picture,
- *   only in its own screen "Log in on the web", and compares it with the login that waits. `known`: the browser is among the devices already
+ *   only in its own screen "Log in on the web", and compares it with the login that waits. `known`: the browser is among the devices already.
+ *   `notFound`, here and in the two calls below: show one sentence, "no login waits; start again on the page", and branch no finer. Until ruled
  * @property {(a: {remember: boolean}) => Promise<Done>} webApprove app, after `webRequest`. `false` turns "stay signed in" into "only this
- *   once"; never the other way. A browser that is new needs a login of the last 15 minutes: `forbidden`
+ *   once"; never the other way. Until ruled: a browser that is new in the list needs a login of the last 15 minutes, `forbidden`; no other does
  * @property {() => Promise<Done>} webRefuse app, after `webRequest`
  */
 
@@ -307,13 +320,24 @@ const FUNCTIONS = [
   'webAccess', 'webAccessSet', 'webWordsMake', 'webRequest', 'webApprove', 'webRefuse',
 ]
 
+/** What belongs to an app. The port of a page does not have these, so that no screen there can ask for the 24 words (SCR-082, 1.2). */
+export const APP_ONLY = Object.freeze([
+  'login', 'passwordSet', 'deviceSet', 'deviceRevoke',
+  'enrolInvite', 'enrolWords', 'enrolAccount', 'enrolActivate',
+  'linkCreate', 'linkDevice', 'linkPending', 'linkReveal', 'linkCollect', 'linkApprove',
+  'recoveryWrap', 'recoveryDevice',
+  'webAccess', 'webAccessSet', 'webWordsMake', 'webRequest', 'webApprove', 'webRefuse',
+])
+
 /**
  * Makes the port over a core. It has the functions above and nothing else of the core.
  * @param {Port} core
+ * @param {{page?: boolean}} [options] `page`: the port of a page in the browser, without `APP_ONLY`
  * @returns {Readonly<Port>}
  */
-export function makePort(core) {
-  const missing = FUNCTIONS.filter(name => typeof core[name] !== 'function')
+export function makePort(core, { page = false } = {}) {
+  const names = page ? FUNCTIONS.filter(name => !APP_ONLY.includes(name)) : FUNCTIONS
+  const missing = names.filter(name => typeof core[name] !== 'function')
   if (missing.length) throw new TypeError(`the core lacks ${missing.join(', ')}`)
-  return Object.freeze(Object.fromEntries(FUNCTIONS.map(name => [name, core[name]])))
+  return Object.freeze(Object.fromEntries(names.map(name => [name, core[name]])))
 }

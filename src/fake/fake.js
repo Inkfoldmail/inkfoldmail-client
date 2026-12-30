@@ -61,9 +61,9 @@ export function createFake({ data = sample(), invited = false } = {}) {
     },
     fromLogin: app => app.loginAt !== null && world.now - app.loginAt < LIMITS.loginSeconds,
   }
-  const capabilities = { sending: true, news: true, administration: false }
+  const capabilities = world.capabilities = { sending: true, news: true, web: true, administration: false }
   let offline = false
-  const plays = new Map()
+  const plays = new Map(), cores = new WeakMap()
 
   /** The checks before every call of a signed-in device. */
   function door(app) {
@@ -101,6 +101,7 @@ export function createFake({ data = sample(), invited = false } = {}) {
     passwordSet(app, args) {
       door(app)
       members(args, { newPassword: text(1) })
+      if (world.web.refusesPassword(args.newPassword)) throw new PortError('weakPassword')
       if (!world.fromLogin(app)) throw new PortError('passwordLoginNeeded')
       world.password = args.newPassword
       for (const other of world.apps) other.loginAt = null
@@ -139,7 +140,8 @@ export function createFake({ data = sample(), invited = false } = {}) {
 
   function call(app, name) {
     return async (args = {}) => {
-      if (offline) throw new PortError('notKnown')
+      // Without a web name nothing answers a page at all
+      if (offline || (app.page && !capabilities.web)) throw new PortError('notKnown')
       const play = plays.get(name)
       plays.delete(name)
       if (play?.type) throw new PortError(play.type, play.details)
@@ -160,7 +162,10 @@ export function createFake({ data = sample(), invited = false } = {}) {
       checks: new Map(), sent: new Map(), enrol: null, link: null, linkId: null, recovery: null, ...more,
     }
     world.apps.push(app)
-    return { app, port: makePort(Object.fromEntries(Object.keys(functions).map(name => [name, call(app, name)]))) }
+    const core = Object.fromEntries(Object.keys(functions).map(name => [name, call(app, name)]))
+    const port = makePort(core, { page: app.page })
+    cores.set(port, core)
+    return { app, port }
   }
 
   const first = open(invited ? null : data.devices[0].id)
@@ -184,6 +189,8 @@ export function createFake({ data = sample(), invited = false } = {}) {
      */
     browser: (id = null, { canRemember = true } = {}) =>
       open(id, { page: true, signedIn: id !== null && world.web.open(id), canRemember, entry: id, request: null }).port,
+    /** What a port was made from. For the test that the server, too, refuses a page what its port leaves out. */
+    behind: port => cores.get(port),
     get now() { return world.now },
     get password() { return world.password },
     /** The account's 24 recovery words. */
@@ -210,11 +217,13 @@ export function createFake({ data = sample(), invited = false } = {}) {
     },
     /** Whether the vault knows the edge's authority (`edgeUnreachable`). */
     edge(known) { world.edge = known },
-    /** What this server has or lacks: `sending`, `news`, `administration`. */
+    /** What this server has or lacks: `sending`, `news`, `web`, `administration`. */
     capability(name, on) {
       if (!Object.hasOwn(capabilities, name)) throw new TypeError(`no capability ${name}`)
       capabilities[name] = on
     },
+    /** The member's reading keys are new: every call of a page that is signed in is `keysChanged` until its next `webLogin`. */
+    changeKeys() { world.web.changeKeys() },
     /** The server revokes a device, as an administrator or a reused token would. The first one if no id is given. */
     revoke(id = first.app.id) { parts.access.revoke(id) },
     /** The next call of this function is refused with this error. Nothing runs. */

@@ -1,5 +1,5 @@
 // Mail in the browser: both ends of the login, the two forms of a session, and web words (SCR-082, form A).
-import { LIMITS, PortError } from '../port/port.js'
+import { APP_ONLY, LIMITS, PortError } from '../port/port.js'
 import { bool, hexId, list, matches, members, oneOf, text } from './strict.js'
 
 const DONE = { done: true }
@@ -12,12 +12,11 @@ const PHRASES = [
   'zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong',
 ].map(phrase => phrase.split(' '))
 
-/** What the page's listener does not have (404), what it refuses, and what only it has (SCR-082, 1.2). */
-const APPS = ['login', 'passwordSet', 'enrolInvite', 'enrolWords', 'enrolAccount', 'enrolActivate', 'linkCreate', 'linkDevice', 'linkPending',
-  'linkReveal', 'linkCollect', 'linkApprove', 'recoveryWrap', 'recoveryDevice', 'webAccess', 'webAccessSet', 'webWordsMake', 'webRequest',
-  'webApprove', 'webRefuse']
-const NOT_ON_PAGES = ['deviceSet', 'deviceRevoke']
+/** Of `APP_ONLY` the page's listener refuses these and does not have the others (404); and what only it has (SCR-082, 1.2). */
+const FORBIDDEN = ['deviceSet', 'deviceRevoke']
 const PAGES = ['webBrowser', 'webLogin', 'webCollect']
+
+const tooWeak = password => [...password].length < LIMITS.webPasswordChars
 
 export function web(world, door, devices) {
   /** Remembered browsers and sessions that forget, by id. @type {Map<string, object>} */
@@ -48,9 +47,10 @@ export function web(world, door, devices) {
       if (paper?.id === id) paper = null
       return
     }
+    if (kind === 2 && id !== access) return // a new one has taken its place
     endAll()
     request = null
-    if (kind === 2) access = paper = null
+    if (id === access) access = paper = null
   }
 
   const isOpen = r => r !== null && r === request && world.now < r.expires
@@ -79,6 +79,7 @@ export function web(world, door, devices) {
         time: world.now, expires: world.now + LIMITS.webRequestSeconds, state: 'waiting',
       }
       app.request = request
+      if (app.signedIn) rows.get(app.id).stale = false
       // The page keeps the key and the id before it shows the picture, so a login that nobody collects is not lost
       if (args.remember && picture) app.entry = request.entry
       return { picture }
@@ -114,7 +115,7 @@ export function web(world, door, devices) {
       door(app)
       members(args, {})
       return {
-        list: [...rows.values()].map(({ id, begun, used, remembered, resting }) => ({ id, begun, used, remembered, resting, current: id === app.id })),
+        list: [...rows.values()].map(({ id, begun, used, remembered, resting }) => ({ id, begun, used, remembered, resting, forWords: id === paper?.id, current: id === app.id })),
       }
     },
     webEnd(app, args) {
@@ -135,8 +136,14 @@ export function web(world, door, devices) {
       door(app)
       members(args, { on: bool })
       if (args.on === (access !== null)) return { done: true, notRecorded: [] }
+      if (!args.on) {
+        devices.needsEdge()
+        return { done: true, notRecorded: devices.revokeAll(devices.reach([access])) }
+      }
+      if (!world.capabilities.web) throw new PortError('notFound')
+      if (!world.fromLogin(app)) throw new PortError('forbidden')
+      if (tooWeak(world.password)) throw new PortError('weakPassword')
       devices.needsEdge()
-      if (!args.on) return { done: true, notRecorded: devices.revokeAll(devices.reach([access])) }
       if (devices.listed().length >= LIMITS.devices) throw new PortError('tooManyDevices')
       access = devices.newId()
       devices.add({}, access, 2)
@@ -145,7 +152,8 @@ export function web(world, door, devices) {
     webWordsMake(app, args) {
       door(app)
       members(args, {})
-      if (!access) throw new PortError('notFound')
+      if (!access || !world.capabilities.web) throw new PortError('notFound')
+      if (!world.fromLogin(app)) throw new PortError('forbidden')
       devices.needsEdge()
       const old = paper ? [paper.id] : []
       if (devices.listed().length - (devices.hasRoom(old) ? old.length : 0) >= LIMITS.devices) throw new PortError('tooManyDevices')
@@ -158,6 +166,7 @@ export function web(world, door, devices) {
     webRequest(app, args) {
       door(app)
       members(args, { picture: text(0) })
+      if (!world.capabilities.web) throw new PortError('notFound')
       if (!PICTURE(args.picture)) throw new PortError('wrongText')
       app.confirm = null
       if (!isOpen(request) || request.paper || request.state !== 'waiting') throw new PortError('notFound')
@@ -193,15 +202,21 @@ export function web(world, door, devices) {
   return {
     functions,
     end, endAll, gone,
+    /** If the web device is among these, draws the id of the one that takes its place, so that web access stays on. */
+    renew(ids) { return ids.includes(access) ? access = devices.newId() : null },
+    /** A password for the web has at least 12 characters (SCR-082, 1.5). The list of common ones is not played. */
+    refusesPassword: password => access !== null && tooWeak(password),
+    changeKeys() { for (const row of rows.values()) row.stale = true },
     /** Notes a visit. shortcut: counts calls, where the server counts refreshes, so an end can come up to 15 minutes later there. */
     visit(id) { rows.get(id).used = world.now },
     /** Before anything else: does this listener have the call? */
     listener(app, name) {
-      if (app.page ? APPS.includes(name) : PAGES.includes(name)) throw new PortError('notFound')
-      if (app.page && NOT_ON_PAGES.includes(name)) {
+      if (app.page && FORBIDDEN.includes(name)) {
         door(app)
         throw new PortError('forbidden')
       }
+      if (app.page ? APP_ONLY.includes(name) : PAGES.includes(name)) throw new PortError('notFound')
+      if (app.page && app.signedIn && name !== 'webBrowser' && name !== 'webLogin' && rows.get(app.id).stale) throw new PortError('keysChanged')
     },
     /** After the clock moved. */
     expire() {

@@ -9,7 +9,7 @@ test('sessionGet gives what a screen draws, and nothing from below the port', as
   const { port } = createFake({ data: exampleData() })
   assert.deepEqual(await port.sessionGet({}), {
     name: 'alice', address: 'alice@example.org', limits: { uploadBytes: 75497472, entries: 256, holdSeconds: 604800 },
-    capabilities: { sending: true, news: true, administration: false },
+    capabilities: { sending: true, news: true, web: true, administration: false },
   })
 })
 
@@ -18,7 +18,7 @@ test('what a server lacks is a no in the capabilities, and its calls are refused
   fake.capability('sending', false)
   fake.capability('news', false)
   fake.capability('administration', true)
-  assert.deepEqual((await fake.port.sessionGet()).capabilities, { sending: false, news: false, administration: true })
+  assert.deepEqual((await fake.port.sessionGet()).capabilities, { sending: false, news: false, web: true, administration: true })
   await refused(fake.port.emailSubmissionGet({ ids: null }), 'unknownMethod')
   await refused(fake.port.emailSubmissionSet({}), 'unknownMethod')
   await refused(fake.port.newsOpen({ dataTypes: null, onChange() {} }), 'notFound')
