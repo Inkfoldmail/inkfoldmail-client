@@ -2,6 +2,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test \"src/**/*.test.js\""
+    "build": "node tools/build/build.js",
+    "test": "node --test \"src/**/*.test.js\" \"tools/**/*.test.js\""
   }
 }

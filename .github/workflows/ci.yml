@@ -30,7 +30,7 @@ jobs:
           node-version: "26.15.0"
           package-manager-cache: false
 
-      - name: Test the port and the fake server
+      - name: Test the port, the fake server, the frame and its build
         run: npm test
 
       # 3.14 knows the types of .webp, .woff2 and .ttf by itself; the build needs all three.
@@ -56,6 +56,12 @@ jobs:
 
       - name: The PATH leads to the pinned Chromium
         run: test "$(command -v chromium)" = "$RUNNER_TEMP/bin/chromium"
+
+      - name: Build the client's page and app
+        run: npm run build
+
+      - name: Check the frame in the browser and against the prototype
+        run: python tools/ci/frame.py
 
       - name: Copy the prototype out of the checkout
         run: mkdir "$RUNNER_TEMP/work" && cp -R prototype "$RUNNER_TEMP/work/"
