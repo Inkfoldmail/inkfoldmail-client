@@ -22,7 +22,7 @@ class Markup {
   static is(value) { return typeof value === 'object' && value !== null && #text in value }
 }
 
-/** A value that `address` or `color` looked at. */
+/** A value that `address`, `color` or `letterFrame` looked at. */
 class Checked {
   #kind
   #text
@@ -55,6 +55,7 @@ function join(strings, values, start) {
   const quoted = value => {
     if (Markup.is(value)) throw new TypeError(`${name} takes a value, not markup`)
     if (ADDRESSES.includes(name) && !(Checked.is(value, 'address') && out.length === from)) throw new TypeError(`${name} takes one whole address() and no plain value`)
+    if (name === 'srcdoc' && !Checked.is(value, 'letter')) throw new TypeError('only letterFrame makes a srcdoc')
     if (name === 'data-style' && !Number.isFinite(value) && !Checked.is(value, 'color')) throw new TypeError('data-style takes numbers and color()')
   }
   const show = value => {
@@ -123,4 +124,48 @@ export function swap(el, markup) {
   box.innerHTML = built(markup)
   setStyles(box.content)
   el.replaceWith(box.content)
+}
+
+/** `address` for what a stranger wrote: the web and mail only, not our own files and nothing of this window. */
+export function link(text) {
+  const checked = address(String(text).trim())
+  return checked && /^(https?|mailto):/.test(checked) ? checked : null
+}
+
+// The policy of the frame's own document. It comes on top of the page's, so it can only forbid more: our own host, too, gets no request.
+const LETTER_HEAD = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"></head><body bgcolor="#ffffff" text="#19233d"><font face="sans-serif">`
+const LETTER_ATTRIBUTES = ['align', 'alt', 'border', 'cellpadding', 'cellspacing', 'colspan', 'dir', 'height', 'lang', 'nowrap', 'rowspan', 'size', 'start', 'title', 'valign', 'width']
+const LETTER_WITHOUT = 'script,style,link,meta,base,title,template,svg,math,iframe,frame,object,embed,audio,video,input,select,textarea'
+
+/**
+ * Shows the HTML of a letter. This is the one place for HTML that we did not write, and it never gets into our own document.
+ * Two walls hold it: `sandbox=""` (no script, no origin, no form, no window, no navigation of ours) and the policy above. The cleaning
+ * before them only takes out what they would stop anyway, so nothing may rely on it alone, and neither wall may go because of it.
+ * Colours go as well: styles are blocked, and half of a letter's colours could be dark on dark.
+ * @returns {{frame: Markup, links: {text: string, to: Checked}[], blocked: number, empty: boolean}} a link does nothing inside the
+ *   frame, so `links` has them to show beside it; `blocked` counts the pictures that the letter wanted from the web
+ */
+export function letterFrame(text) {
+  const { body } = new DOMParser().parseFromString(text, 'text/html')  // it runs and loads nothing
+  const links = []
+  let blocked = 0
+  for (const el of body.querySelectorAll(LETTER_WITHOUT)) el.remove()
+  for (const el of body.querySelectorAll('a[href],area[href]')) {
+    const to = link(el.getAttribute('href')), name = (el.textContent.trim() || el.alt || el.querySelector('img')?.alt || '').replace(/\s+/g, ' ')
+    if (to && !links.some(l => String(l.to) === String(to) && l.text === name)) links.push({ text: name, to })
+  }
+  for (const img of body.querySelectorAll('img')) {
+    const from = (img.getAttribute('src') ?? '').trim()
+    if (/^data:image\//i.test(from)) continue
+    if (/^(https?:)?\/\//i.test(from)) blocked++
+    img.replaceWith(img.alt)
+  }
+  for (const el of body.querySelectorAll('*')) {
+    for (const name of el.getAttributeNames()) if (!LETTER_ATTRIBUTES.includes(name) && !(name === 'src' && el.localName === 'img')) el.removeAttribute(name)
+  }
+  const letter = new Checked('letter', LETTER_HEAD + body.innerHTML)
+  return {
+    frame: html`<iframe title="The letter" sandbox="" referrerpolicy="no-referrer" srcdoc="${letter}" data-style="display:block;width:100%;height:60vh;border:0;border-radius:12px;background:#fff"></iframe>`,
+    links, blocked, empty: !body.textContent.trim() && !body.querySelector('img'),
+  }
 }

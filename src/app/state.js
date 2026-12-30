@@ -8,6 +8,8 @@ export let state = Object.freeze({
   /** `Inbox`, `Starred` and so on, or the id of a label; for the contacts `all` or `fav`. */
   folder: 'Inbox',
   query: '',
+  /** The id of the open letter, or `null`. The action `read` sets it. */
+  letter: null,
   day: '',
   /** On a narrow window: whether the letter or the person is open instead of the list. */
   detail: false,
@@ -27,4 +29,19 @@ export let state = Object.freeze({
 export function change(patch) {
   for (const key of Object.keys(patch)) if (!Object.hasOwn(state, key)) throw new TypeError(`no ${key} in the state`)
   state = Object.freeze({ ...state, ...patch })
+}
+
+const first = state, looks = ['platform', 'day', 'friend', 'dark', 'large', 'dense', 'handwriting', 'flights'], forgetters = []
+
+/** A card drops here what it holds of the member outside of `state`: letters, people, sockets. It runs when the session has ended. */
+export const onForget = run => forgetters.push(run)
+
+/** Goes up when the session has ended. An answer to a call from before belongs to nobody: compare, and drop it. */
+export let visit = 0
+
+/** The session has ended: only the looks stay. */
+export function forget() {
+  visit++
+  change(Object.fromEntries(Object.entries(first).filter(([key]) => !looks.includes(key))))
+  for (const run of forgetters) run()
 }

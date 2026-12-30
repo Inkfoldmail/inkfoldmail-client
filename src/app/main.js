@@ -4,7 +4,7 @@ import { friends, option, portraits } from '../ui/parts.js'
 import { shiftMonth, today } from '../ui/dates.js'
 import { close, dialogOpen, dismiss, gateDark, holdTab, land, runUndo, show, toast } from '../ui/dialog.js'
 import { createAction, isCompact, isMobile, keepWidth, modules, platformIcon, platforms, render, renderSearch, sidebar, sizeList, switcher, themeButton } from './frame.js'
-import { actionFor, formFor, onAction } from './registry.js'
+import { actionFor, formFor, onAction, startAll } from './registry.js'
 import { change, state } from './state.js'
 
 const $ = s => document.querySelector(s)
@@ -50,11 +50,13 @@ export async function action(command) {
   if (dialogOpen()) return
   render()
   // Drawing again made new buttons: the one that the member used, or the one that opened its dialog, has the focus again.
-  if (document.activeElement === document.body) {
-    const buttons = [...document.querySelectorAll('#app button,#chooser button')]
-    const same = buttons.find(el => el.dataset.do === focused) ?? buttons.find(el => el.dataset.do === opener)
-    same?.focus({ preventScroll: true })
-  }
+  focusAgain(focused, opener)
+}
+
+function focusAgain(...names) {
+  if (document.activeElement !== document.body) return
+  const buttons = [...document.querySelectorAll('#app button,#chooser button')]
+  names.map(name => buttons.find(el => el.dataset.do === name)).find(Boolean)?.focus({ preventScroll: true })
 }
 
 function listen() {
@@ -122,7 +124,9 @@ export async function loadNavigation(port) {
     me, mailboxes: list.sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1)),
     counts: { ...state.counts, Inbox: unread?.total ?? 0 },
   })
+  const focused = document.activeElement?.dataset?.do
   render()
+  if (focused) focusAgain(focused)
 }
 
 /**
@@ -142,6 +146,7 @@ export async function start({ port, keep, pictures = {} }) {
   if (friend && Object.hasOwn(friends, friend)) change({ friend })
   change({ day: today(), dark: params.get('theme') === 'dark' })
   listen()
+  startAll(port)
   render()
   try { await loadNavigation(port) } catch { toast('Your folders could not be loaded') }
 }

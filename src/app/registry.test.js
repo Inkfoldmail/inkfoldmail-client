@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { actionFor, onAction, onPane, pane } from './registry.js'
+import { actionFor, onAction, onPane, onStart, pane, startAll } from './registry.js'
 import { change, state } from './state.js'
 
 test('two cards cannot take the same place, and a wrong place has a name', () => {
@@ -19,4 +19,14 @@ test('only change changes the state', () => {
   assert.equal(state.query, 'Kyoto')
   assert.throws(() => { state.query = '' }, TypeError)
   assert.throws(() => change({ querry: '' }), /no querry/)
+})
+
+test('every card gets the port that the client was started with, once', () => {
+  const port = {}, given = []
+  onStart(p => given.push(['one', p]))
+  onStart(p => given.push(['two', p]))
+  assert.deepEqual(given, [])
+  startAll(port)
+  assert.deepEqual(given.map(([card]) => card), ['one', 'two'])
+  assert.ok(given.every(([, p]) => p === port))
 })
