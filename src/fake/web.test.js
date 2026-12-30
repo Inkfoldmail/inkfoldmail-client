@@ -469,3 +469,20 @@ test('a recovery with a full list names the browsers that it could not record', 
   await next.login({ password: 'chosen by the member' })
   assert.deepEqual(await next.webAccess(), { on: false })
 })
+
+test('a remembered browser takes no place of a session that forgets', async () => {
+  const fake = await ready()
+  const pages = [await signIn(fake)]
+  for (let i = 0; i < 4; i++) { fake.advance(1); pages.push(await signIn(fake, undefined, { remember: false })) }
+  for (const page of pages) assert.ok(await page.sessionGet())
+})
+
+test('recording a blocked app later does not reach a browser that was confirmed in between', async () => {
+  const fake = await ready()
+  fake.fillDeviceList(0)
+  await fake.port.deviceRevoke({ ids: [SECOND] })
+  const later = await signIn(fake)
+  fake.fillDeviceList(1)
+  assert.deepEqual(await fake.port.deviceRevoke({ ids: [SECOND] }), { revoked: [SECOND], notRecorded: [], notRevoked: {} })
+  assert.ok(await later.sessionGet())
+})
