@@ -8,7 +8,17 @@ const keyword = oneOf(...KEYWORDS)
 const name = text(1, LIMITS.nameBytes) // shortcut: the limit is the server's for the encrypted name; tighten when O-10 fixes its overhead
 const sort = integer(0, 2 ** 31 - 1)
 const isRole = oneOf('inbox', 'junk', 'sent', 'drafts', 'trash', 'archive')
+const isThread = matches(/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/)
 const isFunction = f => typeof f === 'function'
+
+/** A letter is charged as the next of these, in KiB (`sizeBucket` 0 to 7). */
+const BUCKETS = [4, 16, 64, 256, 1024, 4096, 16384, 65536]
+const bucketOf = size => {
+  const found = BUCKETS.findIndex(kib => size <= kib * 1024)
+  return found < 0 ? 7 : found
+}
+/** What a letter of this size takes of the storage. */
+export const charged = size => BUCKETS[bucketOf(size)] * 1024
 
 /** How far `letterOpen` gets, by the `outcome` of a letter. */
 const OUTCOMES = {
@@ -57,10 +67,9 @@ export function mail(world, door, data) {
   function stored(l) {
     const attachments = (l.attachments ?? []).map((a, i) => ({ ...a, id: String(i + 1) }))
     const size = bytes(l.text) + bytes(l.html ?? '') + attachments.reduce((sum, a) => sum + a.bytes.length, 0)
-    const bucket = [4, 16, 64, 256, 1024, 4096, 16384].findIndex(kib => size <= kib * 1024)
     return {
-      cc: [], html: null, auth: null, spam: false, outcome: 'good', snippet: l.text.slice(0, 120),
-      sizeBucket: bucket < 0 ? 7 : bucket,
+      cc: [], html: null, auth: null, spam: false, threadId: null, thread: null, outcome: 'good', snippet: l.text.slice(0, 120),
+      sizeBucket: bucketOf(size),
       ...l, attachments, mailboxes: new Set(l.mailboxes), keywords: new Set(l.keywords),
     }
   }
@@ -141,7 +150,7 @@ export function mail(world, door, data) {
     const claim = value => check === 'failed' ? null : value
     return {
       id: idOf('e', l.n), mailboxIds: truths([...l.mailboxes].map(n => idOf('m', n))), keywords: truths(l.keywords),
-      receivedHour: l.receivedHour, sizeBucket: l.sizeBucket, stage, check,
+      receivedHour: l.receivedHour, sizeBucket: l.sizeBucket, threadId: l.threadId, stage, check,
       from: claim(l.from), to: claim(l.to), cc: claim(l.cc), subject: claim(l.subject), date: claim(l.date), snippet: claim(l.snippet),
       attachmentNames: claim(l.attachments.map(a => a.name)), spam: claim(l.spam),
     }
@@ -276,12 +285,31 @@ export function mail(world, door, data) {
       })
     },
 
+    threadGet(app, args) {
+      atMostEntries(args?.ids)
+      members(args, { ids: list(isThread) })
+      const found = [], notFound = []
+      for (const id of new Set(args.ids)) {
+        const emailIds = [...letters.rows.values()].filter(l => l.threadId === id)
+          .sort((a, b) => a.receivedHour - b.receivedHour || a.n - b.n).slice(-LIMITS.threadLetters).map(l => idOf('e', l.n))
+        if (emailIds.length) found.push({ id, emailIds }); else notFound.push(id)
+      }
+      return { list: found, notFound }
+    },
+
     letterOpen(app, args) {
       door(app)
       members(args, { id: isLetter })
       const l = letter(args.id)
       app.checks.set(l.n, OUTCOMES[l.outcome])
       const { stage, check } = OUTCOMES[l.outcome]
+      // The device works out the conversation of a letter that it has checked, and writes it for all devices
+      if (check === 'checked' && l.thread && l.threadId === null) {
+        changing(() => {
+          l.threadId = l.thread
+          letters.log('updated', l.n)
+        })
+      }
       const open = stage === 3
       return {
         ...row(app, l),
@@ -320,6 +348,8 @@ export function mail(world, door, data) {
 
   return {
     functions,
+    /** The storage that all letters take, in bytes. */
+    used: () => [...letters.rows.values()].reduce((sum, l) => sum + BUCKETS[l.sizeBucket] * 1024, 0),
     /** A new account has no mailbox before its first login (SCR-070, decision 6). */
     firstLogin() {
       if (boxes.rows.size) return
@@ -332,13 +362,15 @@ export function mail(world, door, data) {
       /**
        * A letter arrives.
        * @param {{from: object, subject: string, text: string, to?: object[], cc?: object[], html?: string, attachments?: object[],
-       *   auth?: object, spam?: boolean, outcome?: keyof typeof OUTCOMES}} letter with `spam` it goes to the mailbox `junk`
+       *   auth?: object, spam?: boolean, threadId?: string, outcome?: keyof typeof OUTCOMES}} letter with `spam` it goes to the mailbox `junk`,
+       *   and `threadId` counts from when a device has checked it
        * @returns {string} its id
        */
-      deliver(letter) {
+      deliver({ threadId = null, ...letter }) {
         if (letter.outcome && !Object.hasOwn(OUTCOMES, letter.outcome)) throw new TypeError(`no outcome ${letter.outcome}`)
+        if (threadId !== null && !isThread(threadId)) throw new TypeError('threadId has 43 characters')
         return addLetter({
-          to: [world.me], date: world.now, ...letter,
+          to: [world.me], date: world.now, ...letter, thread: threadId,
           keywords: [], mailboxes: [inbox(letter.spam ? 'junk' : 'inbox')], receivedHour: Math.floor(world.now / 3600),
         })
       },

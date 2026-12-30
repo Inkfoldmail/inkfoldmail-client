@@ -9,7 +9,21 @@ test('sessionGet gives what a screen draws, and nothing from below the port', as
   const { port } = createFake({ data: exampleData() })
   assert.deepEqual(await port.sessionGet({}), {
     name: 'alice', address: 'alice@example.org', limits: { uploadBytes: 75497472, entries: 256, holdSeconds: 604800 },
+    capabilities: { sending: true, news: true, web: true, administration: false },
   })
+})
+
+test('what a server lacks is a no in the capabilities, and its calls are refused', async () => {
+  const fake = createFake()
+  fake.capability('sending', false)
+  fake.capability('news', false)
+  fake.capability('administration', true)
+  assert.deepEqual((await fake.port.sessionGet()).capabilities, { sending: false, news: false, web: true, administration: true })
+  await refused(fake.port.emailSubmissionGet({ ids: null }), 'unknownMethod')
+  await refused(fake.port.emailSubmissionSet({}), 'unknownMethod')
+  await refused(fake.port.newsOpen({ dataTypes: null, onChange() {} }), 'notFound')
+  assert.ok(await fake.port.mailboxGet({ ids: null }))
+  assert.throws(() => fake.capability('urn:ietf:params:jmap:core', false), /no capability/)
 })
 
 test('logout ends the session, a second one counts as done, and login opens it again', async () => {
@@ -96,9 +110,10 @@ test('calls to a path refuse a wrong shape as notRequest', async () => {
 })
 
 test('every function refuses an unknown member, and knows nothing without a connection', async () => {
-  const methods = ['mailbox', 'encryptedEmail', 'emailSubmission', 'device']
-  const fake = createFake()
-  for (const [name, f] of Object.entries(fake.port)) {
+  const methods = ['mailbox', 'encryptedEmail', 'emailSubmission', 'device', 'quota', 'thread']
+  const fake = createFake(), page = fake.browser()
+  for (const [name, own] of Object.entries(fake.port)) {
+    const f = ['webBrowser', 'webLogin', 'webCollect'].includes(name) ? page[name] : own
     await refused(f({ nonsense: 1 }), methods.some(m => name.startsWith(m)) ? 'invalidArguments' : 'notRequest')
   }
   fake.offline(true)

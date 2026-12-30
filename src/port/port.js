@@ -15,7 +15,7 @@
 
 /**
  * Limits that a screen has to know before it has asked the server. Where `sessionGet` gives a limit too, that one wins (
- * `ui-endpoints.md` 9; SCR-061; SCR-070; SCR-071; SCR-101).
+ * `ui-endpoints.md` 9; SCR-061; SCR-070; SCR-071; SCR-082; SCR-101).
  */
 export const LIMITS = Object.freeze({
   requestBytes: 1_048_576,
@@ -34,6 +34,14 @@ export const LIMITS = Object.freeze({
   recipients: 100,
   waitingSubmissions: 2_000,
   words: 24,
+  webWords: 12,
+  webPasswordChars: 12,
+  webSessions: 4,
+  webRequestSeconds: 300,
+  webIdleSeconds: 1_800,
+  webSessionSeconds: 43_200,
+  webRememberSeconds: 2_592_000,
+  threadLetters: 1_024,
 })
 
 /**
@@ -44,7 +52,7 @@ export const LIMITS = Object.freeze({
  *
  * From the server, for the whole call:
  * - `signedOut`: ask for the password (the server's `invalid_token`, after the refresh)
- * - `keyNotAccepted`: the server does not accept the key of this device, invite, link or recovery (`invalid_dpop_proof`).
+ * - `keyNotAccepted`: the server does not accept the key of this device, invite, link, recovery or web login (`invalid_dpop_proof`).
  *   It never says why: unknown, expired, withdrawn and revoked look the same
  * - `deviceRevoked` (keep the keys), `accountSuspended`, `forbidden`, `passwordLoginNeeded`, `loginFailed`
  * - `inviteUsed`, `linkUsed`, `deviceExists`, `tooManyDevices`, `edgeUnreachable`
@@ -53,7 +61,12 @@ export const LIMITS = Object.freeze({
  * - `requestTooLarge`, `stateMismatch`, `cannotCalculateChanges`, `unknownMethod`, `serverFail`
  *
  * From the client's own checks; nothing was sent, or nothing was believed:
- * - `wrongPassword`, `wrongWords`, `wrongDigits` (with `triesLeft`), `wrongText` (no invite or link)
+ * - `wrongPassword`, `wrongWords`, `wrongDigits` (with `triesLeft`), `wrongText` (no invite, link or picture)
+ * - `wrongPicture`: the picture is not the one of the page that waits. Nothing was handed over
+ * - `keysChanged`: only on a page, and there on any call but `webBrowser` and `webLogin`, as `signedOut` can be. The member's reading keys
+ *   are new. "Your keys have changed. Confirm this browser once more": begin again with `webLogin`
+ * - `weakPassword`: a password that opens the web page needs at least 12 characters and is not a common one. Until ruled: the name, and
+ *   which calls say it
  * - `serverMismatch`: the server is not the one in the invite, link or sheet. There is no "continue anyway"
  * - `notChecked`: the letter has not passed its check
  * - `outOfTurn`: an earlier step is missing
@@ -106,6 +119,8 @@ export const newSubmissionId = () =>
  * @property {Partial<Record<Keyword, true>>} keywords
  * @property {number} receivedHour whole hours since 1970. The server promises no order within one hour
  * @property {number} sizeBucket 0 to 7
+ * @property {string|null} threadId the conversation, an opaque text for `threadGet`. `null`: no device has worked it out yet, so the
+ *   letter is a conversation of its own
  * @property {1|2|3} stage how far this device got: 1 list, 2 body here, 3 opened (`ui-endpoints.md` 10.7)
  * @property {'notChecked'|'checked'|'notVerified'|'failed'} check `failed`: keep the letter, say so; all texts are `null`.
  *   `notVerified`: opened, but the seal proves nothing. The limits of stage 1 stay
@@ -155,6 +170,9 @@ export const newSubmissionId = () =>
  * @property {string|null} name opened; the server has `encName`
  * @property {number} created
  * @property {boolean} revoked the server's word
+ * @property {'listFull'|'notSigned'|null} notRecorded revoked at the server, and the member's signed list of devices still has it.
+ *   `listFull`: the list had no room; tell the member. `notSigned`: the server revoked it by itself, and no app has signed a new list
+ *   yet; do not say that the list is full. Every device sees it. Until ruled: who signs the list then
  * @property {1|2|3} kind 1 an app, 2 the web device, 3 a remembered browser
  * @property {boolean} current whether it is the device that asks
  */
@@ -182,6 +200,8 @@ export const newSubmissionId = () =>
  * @property {string} name
  * @property {string} address
  * @property {{uploadBytes: number, entries: number, holdSeconds: number}} limits the server's, so they win over `LIMITS`
+ * @property {{sending: boolean, news: boolean, web: boolean, administration: boolean}} capabilities what this server has. Hide the screens
+ *   of a `false`. `web`: it has a name for the page in the browser. Until ruled: how a client learns that, and the page's address
  */
 
 /**
@@ -209,13 +229,21 @@ export const newSubmissionId = () =>
  *
  * @property {(a: {create?: Record<string, {id: string, letter: Outgoing, holdUntil?: number|null}>,
  *   update?: Record<string, {state: 'canceled'}>}) => Promise<SetAnswer>} emailSubmissionSet seals, uploads and submits.
- *   Each letter has its own answer, in `created` or `notCreated`. `id` is from `newSubmissionId()`. After `notKnown` repeat the same call with the same `id`
+ *   Each letter has its own answer, in `created` or `notCreated`; a letter with more than 100 recipients, or none, refuses
+ *   the whole call. `id` is from `newSubmissionId()`. After `notKnown` repeat the same call with the same `id`
  * @property {(a: {ids: string[]|null}) => Promise<{list: Submission[], notFound: string[]}>} emailSubmissionGet
  *
  * @property {(a: {ids: string[]|null}) => Promise<{list: Device[], notFound: string[]}>} deviceGet
  * @property {(a: {update: Record<string, {name: string|null}>}) => Promise<SetAnswer>} deviceSet
  * @property {(a: {ids: string[]}) => Promise<{revoked: string[], notRecorded: string[], notRevoked: Record<string, SetError>}>} deviceRevoke
- *   1 to 16 ids. `notRecorded`: blocked at the server, but the member's signed list of devices is full and could not record it. Say so
+ *   1 to 16 ids. With an app go all remembered browsers and the web device, which
+ *   stand in the answer too; the web words are void. A new web device takes the old one's place, and web access stays on. Until ruled.
+ *   `notRecorded`: blocked at the server, but the member's signed list of devices is full and could not record it. Say so
+ *
+ * @property {(a: {ids: string[]|null}) => Promise<{list: {id: 'singleton', used: number, hardLimit: number}[], notFound: string[]}>} quotaGet
+ *   "Storage used", in bytes. Sizes are rounded up for privacy, so never show a sum of letter sizes beside it
+ * @property {(a: {ids: string[]}) => Promise<{list: {id: string, emailIds: string[]}[], notFound: string[]}>} threadGet by `threadId`.
+ *   Oldest letter first, at most the newest 1,024. It has no state: ask again when letters changed
  *
  * @property {(a: {dataTypes: string[]|null, onChange: (changed: {Mailbox?: string, EncryptedEmail?: string}) => void,
  *   onClose?: (e: {code: number}) => void}) => Promise<{close: () => void}>} newsOpen
@@ -242,7 +270,39 @@ export const newSubmissionId = () =>
  * @property {(a: {sheet: string, words: string[]}) => Promise<{devices: {id: string, added: number, kind: 1|2|3}[]}>} recoveryWrap
  *   `sheet` as `enrolWords` gave it, unchanged. How it gets into a new phone is not designed yet
  * @property {(a: {password: string, revoke: string[]}) => Promise<{done: true, notRecorded: string[]}>} recoveryDevice 0 to 16 ids.
- *   `notRecorded` as in `deviceRevoke`. Ends every login of the account. Then `login`. `stateMismatch`: begin again with `recoveryWrap`
+ *   `notRecorded` as in `deviceRevoke`. Ends every login of the account. Then `login`. `stateMismatch`: begin again with `recoveryWrap`.
+ *   The web device and every browser are always revoked too, whether `revoke` names them or not, and web access is off afterwards
+ *
+ * Mail in the browser. The port of a page lacks every function of an app (`APP_ONLY`).
+ * @property {() => Promise<{canRemember: boolean, known: boolean}>} webBrowser page. Nothing is sent. `canRemember` false: offer only
+ *   "forget me". `known`: this browser has an entry from an earlier login. After `signedOut` it tells "you were signed out" from
+ *   "this browser does not know you"
+ * @property {(a: {login: string, password: string, remember: boolean, way: 'device'|'words'}) => Promise<{picture: string|null}>} webLogin
+ *   page. `picture` is the text of the QR code, also to copy; `null` with web words. Never store or log it. It serves for 5 minutes, and
+ *   a newer login of the account ends it. `loginFailed` never says why: name, password, or web access is off
+ * @property {(a?: {words?: string[]}) => Promise<{state: 'waiting'}|{state: 'signedIn', remembered: boolean}>} webCollect page, every 2 s.
+ *   With web words once, and with the twelve words; never store or log them. `remembered` is what the app allowed.
+ *   `keyNotAccepted`: refused, replaced by a newer login, or out of time. Show one sentence, "start again", and branch no finer. Until ruled
+ * @property {() => Promise<{list: {id: string, begun: number, used: number, remembered: boolean, resting: boolean,
+ *   forWords: boolean, current: boolean}[]}>} webSessions
+ *   page and app. The remembered browsers and the open sessions that forget. A resting one is signed out and still a trusted device: a
+ *   computer that is lost, sold or given away has to be revoked with `deviceRevoke`.
+ *   `forWords`: the browser made ahead for the web words. Say before it is revoked that the words become void with it; ending it leaves them
+ * @property {(a: {ids: string[]}) => Promise<Done>} webEnd page and app. 1 to 16 ids. A session that forgets is gone, a remembered browser
+ *   rests. Other ids are passed over
+ * @property {() => Promise<{on: boolean}>} webAccess app
+ * @property {(a: {on: boolean}) => Promise<{done: true, notRecorded: string[]}>} webAccessSet app. Until ruled: on
+ *   needs a login of the last 15 minutes, `forbidden`; off needs none. `notFound`: the server has no web name. Show the
+ *   warning of SCR-082, part 5, before it is switched on. Off revokes every browser and voids the web words. `notRecorded` as in `deviceRevoke`
+ * @property {() => Promise<{words: string[], notRecorded: string[]}>} webWordsMake app. Twelve web words, shown once. Until
+ *   ruled: needs a login of the last 15 minutes, `forbidden`; `notFound` if web access is off. Never store or log
+ *   them. The old ones and the browser that used them are void
+ * @property {(a: {picture: string}) => Promise<{remember: boolean, known: boolean, time: number}>} webRequest app: reads the page's picture,
+ *   only in its own screen "Log in on the web", and compares it with the login that waits. `known`: the browser is among the devices already.
+ *   `notFound`, here and in the two calls below: show one sentence, "no login waits; start again on the page", and branch no finer. Until ruled
+ * @property {(a: {remember: boolean}) => Promise<Done>} webApprove app, after `webRequest`. `false` turns "stay signed in" into "only this
+ *   once"; never the other way. Until ruled: a browser that is new in the list needs a login of the last 15 minutes, `forbidden`; no other does
+ * @property {() => Promise<Done>} webRefuse app, after `webRequest`
  */
 
 const FUNCTIONS = [
@@ -255,15 +315,29 @@ const FUNCTIONS = [
   'enrolInvite', 'enrolWords', 'enrolAccount', 'enrolActivate',
   'linkCreate', 'linkDevice', 'linkPending', 'linkReveal', 'linkCollect', 'linkApprove',
   'recoveryWrap', 'recoveryDevice',
+  'quotaGet', 'threadGet',
+  'webBrowser', 'webLogin', 'webCollect', 'webSessions', 'webEnd',
+  'webAccess', 'webAccessSet', 'webWordsMake', 'webRequest', 'webApprove', 'webRefuse',
 ]
+
+/** What belongs to an app. The port of a page does not have these, so that no screen there can ask for the 24 words (SCR-082, 1.2). */
+export const APP_ONLY = Object.freeze([
+  'login', 'passwordSet', 'deviceSet', 'deviceRevoke',
+  'enrolInvite', 'enrolWords', 'enrolAccount', 'enrolActivate',
+  'linkCreate', 'linkDevice', 'linkPending', 'linkReveal', 'linkCollect', 'linkApprove',
+  'recoveryWrap', 'recoveryDevice',
+  'webAccess', 'webAccessSet', 'webWordsMake', 'webRequest', 'webApprove', 'webRefuse',
+])
 
 /**
  * Makes the port over a core. It has the functions above and nothing else of the core.
  * @param {Port} core
+ * @param {{page?: boolean}} [options] `page`: the port of a page in the browser, without `APP_ONLY`
  * @returns {Readonly<Port>}
  */
-export function makePort(core) {
-  const missing = FUNCTIONS.filter(name => typeof core[name] !== 'function')
+export function makePort(core, { page = false } = {}) {
+  const names = page ? FUNCTIONS.filter(name => !APP_ONLY.includes(name)) : FUNCTIONS
+  const missing = names.filter(name => typeof core[name] !== 'function')
   if (missing.length) throw new TypeError(`the core lacks ${missing.join(', ')}`)
-  return Object.freeze(Object.fromEntries(FUNCTIONS.map(name => [name, core[name]])))
+  return Object.freeze(Object.fromEntries(names.map(name => [name, core[name]])))
 }

@@ -8,6 +8,7 @@ import { mail } from './mail.js'
 import { sample } from './sample.js'
 import { sending } from './sending.js'
 import { bytes, members, text } from './strict.js'
+import { web } from './web.js'
 
 const ACCOUNT = '00010203-0405-0607-0809-0a0b0c0d0e0f'
 const ADDRESS = 'https://vault.example.org'
@@ -20,6 +21,7 @@ const METHODS = {
   encryptedEmailChanges: 'EncryptedEmail/changes', encryptedEmailSet: 'EncryptedEmail/set',
   emailSubmissionSet: 'EmailSubmission/set', emailSubmissionGet: 'EmailSubmission/get',
   deviceGet: 'Device/get', deviceSet: 'Device/set', deviceRevoke: 'Device/revoke',
+  quotaGet: 'Quota/get', threadGet: 'Thread/get',
 }
 
 /**
@@ -59,12 +61,14 @@ export function createFake({ data = sample(), invited = false } = {}) {
     },
     fromLogin: app => app.loginAt !== null && world.now - app.loginAt < LIMITS.loginSeconds,
   }
+  const capabilities = world.capabilities = { sending: true, news: true, web: true, administration: false }
   let offline = false
-  const plays = new Map()
+  const plays = new Map(), cores = new WeakMap()
 
   /** The checks before every call of a signed-in device. */
   function door(app) {
     if (!app.signedIn) throw new PortError('signedOut')
+    if (app.page) return world.web.visit(app.id)
     if (world.devices.get(app.id).revoked) throw new PortError('deviceRevoked')
     if (world.state === 'suspended') throw new PortError('accountSuspended')
     if (world.state !== 'active') throw new PortError('forbidden')
@@ -77,6 +81,7 @@ export function createFake({ data = sample(), invited = false } = {}) {
       return {
         name: world.username, address: world.me.address,
         limits: { uploadBytes: LIMITS.uploadBytes, entries: LIMITS.entries, holdSeconds: LIMITS.holdSeconds },
+        capabilities,
       }
     },
     login(app, args) {
@@ -96,28 +101,34 @@ export function createFake({ data = sample(), invited = false } = {}) {
     passwordSet(app, args) {
       door(app)
       members(args, { newPassword: text(1) })
+      if (world.web.refusesPassword(args.newPassword)) throw new PortError('weakPassword')
       if (!world.fromLogin(app)) throw new PortError('passwordLoginNeeded')
       world.password = args.newPassword
       for (const other of world.apps) other.loginAt = null
+      world.web.endAll()
       return DONE
     },
     logout(app, args) {
       members(args, {})
       if (!app.signedIn) return DONE
       door(app)
-      world.signOut(app)
+      if (app.page) world.web.end(app.id); else world.signOut(app)
       return DONE
     },
   }
 
   const parts = { mail: mail(world, door, invited ? { mailboxes: [], letters: [] } : data), access: access(world, door) }
   parts.sending = sending(world, door, parts.mail)
-  const functions = { ...account, ...parts.mail.functions, ...parts.sending.functions, ...parts.access.functions }
+  world.web = web(world, door, parts.access.list)
+  const functions = { ...account, ...parts.mail.functions, ...parts.sending.functions, ...parts.access.functions, ...world.web.functions }
 
   function answer(app, name, args) {
     try {
+      world.web.listener(app, name)
+      if (name === 'newsOpen' && app.signedIn && !capabilities.news) throw new PortError('notFound')
       if (METHODS[name]) {
         door(app)
+        if (METHODS[name].startsWith('EmailSubmission/') && !capabilities.sending) throw new PortError('unknownMethod')
         tooLarge(METHODS[name], args)
       }
       return functions[name](app, args)
@@ -129,13 +140,15 @@ export function createFake({ data = sample(), invited = false } = {}) {
 
   function call(app, name) {
     return async (args = {}) => {
-      if (offline) throw new PortError('notKnown')
+      // Without a web name nothing answers a page at all
+      if (offline || (app.page && !capabilities.web)) throw new PortError('notKnown')
       const play = plays.get(name)
       plays.delete(name)
       if (play?.type) throw new PortError(play.type, play.details)
       if (play && !play.ran) throw new PortError('notKnown')
       if (play) {
         try { answer(app, name, args) } catch { /* the caller never hears it */ }
+        if (name === 'webCollect') app.signedIn = false // the tokens were in that answer
         throw new PortError('notKnown')
       }
       const result = answer(app, name, args)
@@ -143,13 +156,16 @@ export function createFake({ data = sample(), invited = false } = {}) {
     }
   }
 
-  function open(id) {
+  function open(id, more = {}) {
     const app = {
-      id, signedIn: id !== null, loginAt: null, socket: null,
-      checks: new Map(), sent: new Map(), enrol: null, link: null, linkId: null, recovery: null,
+      id, signedIn: id !== null, loginAt: null, socket: null, page: false, confirm: null,
+      checks: new Map(), sent: new Map(), enrol: null, link: null, linkId: null, recovery: null, ...more,
     }
     world.apps.push(app)
-    return { app, port: makePort(Object.fromEntries(Object.keys(functions).map(name => [name, call(app, name)]))) }
+    const core = Object.fromEntries(Object.keys(functions).map(name => [name, call(app, name)]))
+    const port = makePort(core, { page: app.page })
+    cores.set(port, core)
+    return { app, port }
   }
 
   const first = open(invited ? null : data.devices[0].id)
@@ -166,6 +182,15 @@ export function createFake({ data = sample(), invited = false } = {}) {
       if (id !== null && !world.devices.has(id)) throw new TypeError('no such device')
       return open(id).port
     },
+    /**
+     * A page in a browser that is new, or with an id the page of a remembered one: a reload, or another tab.
+     * @param {string|null} [id]
+     * @param {{canRemember?: boolean}} [options] whether the browser can store anything
+     */
+    browser: (id = null, { canRemember = true } = {}) =>
+      open(id, { page: true, signedIn: id !== null && world.web.open(id), canRemember, entry: id, request: null }).port,
+    /** What a port was made from. For the test that the server, too, refuses a page what its port leaves out. */
+    behind: port => cores.get(port),
     get now() { return world.now },
     get password() { return world.password },
     /** The account's 24 recovery words. */
@@ -178,6 +203,7 @@ export function createFake({ data = sample(), invited = false } = {}) {
     advance(seconds) {
       world.now += seconds
       parts.sending.release()
+      world.web.expire()
     },
     /** No connection: every call is `notKnown` and did not run, and open sockets break. */
     offline(on) {
@@ -187,9 +213,17 @@ export function createFake({ data = sample(), invited = false } = {}) {
     suspend(on) {
       if (world.state === 'invited') throw new TypeError('there is no account yet')
       world.state = on ? 'suspended' : 'active'
+      if (on) world.web.endAll()
     },
     /** Whether the vault knows the edge's authority (`edgeUnreachable`). */
     edge(known) { world.edge = known },
+    /** What this server has or lacks: `sending`, `news`, `web`, `administration`. */
+    capability(name, on) {
+      if (!Object.hasOwn(capabilities, name)) throw new TypeError(`no capability ${name}`)
+      capabilities[name] = on
+    },
+    /** The member's reading keys are new: every call of a page that is signed in is `keysChanged` until its next `webLogin`. */
+    changeKeys() { world.web.changeKeys() },
     /** The server revokes a device, as an administrator or a reused token would. The first one if no id is given. */
     revoke(id = first.app.id) { parts.access.revoke(id) },
     /** The next call of this function is refused with this error. Nothing runs. */

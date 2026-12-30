@@ -93,7 +93,7 @@ test('encryptedEmailGet: the example, opened', async () => {
   assert.deepEqual(await port.encryptedEmailGet({ ids: ['e7Q', 'e9'] }), {
     state: 's4K2',
     list: [{
-      id: 'e7Q', mailboxIds: { m1: true }, keywords: { $seen: true }, receivedHour: 494112, sizeBucket: 2,
+      id: 'e7Q', mailboxIds: { m1: true }, keywords: { $seen: true }, receivedHour: 494112, sizeBucket: 2, threadId: null,
       stage: 1, check: 'notChecked',
       from: { name: 'Bob', address: 'bob@example.com' }, to: [{ name: 'Alice', address: 'alice@example.org' }], cc: [],
       subject: 'Hello', date: 1778803200, snippet: 'Hello Alice.', attachmentNames: [], spam: false,
@@ -415,4 +415,48 @@ test('a list of more than 256 letters comes in pages', async () => {
   const second = await port.encryptedEmailQuery({ position: 256 })
   assert.equal(second.ids.length, 44)
   assert.equal(new Set([...first.ids, ...second.ids]).size, 300)
+})
+
+// --- Conversations: the example of ui-endpoints 10.6
+
+const THREAD = 'ieN0b0QleQQv2NkzttKr_kLpO5oWaR20jDz9oNO7g5g'
+
+test('threadGet: the example', async () => {
+  const { port } = example(d => {
+    d.letters[1].threadId = THREAD
+    d.letters.push({ ...d.letters[1], n: numberOf('e7S') })
+  })
+  assert.deepEqual(await port.threadGet({ ids: [THREAD] }), { list: [{ id: THREAD, emailIds: ['e7Q', 'e7S'] }], notFound: [] })
+  assert.equal((await letter(port, 'e7Q')).threadId, THREAD)
+  const other = 'A'.repeat(43)
+  assert.deepEqual(await port.threadGet({ ids: [other, other] }), { list: [], notFound: [other] })
+})
+
+test('threadGet has the oldest letter first, and only the newest 1,024', async () => {
+  const { port } = example(d => {
+    d.letters = Array.from({ length: 1025 }, (_, i) => ({ ...d.letters[0], n: i + 1, threadId: THREAD, receivedHour: i === 1024 ? 1 : 100 + i % 2 }))
+  })
+  const [{ emailIds }] = (await port.threadGet({ ids: [THREAD] })).list
+  assert.deepEqual([emailIds.length, emailIds[0], emailIds[1], emailIds.at(-1)], [1024, 'e1', 'e3', idOf('e', 1024)])
+})
+
+test('threadGet refuses wrong forms', async () => {
+  const { port } = example()
+  for (const args of [{ ids: null }, {}, { ids: ['short'] }, { ids: [], accountId: 'x' }]) await refused(port.threadGet(args), 'invalidArguments')
+  await refused(port.threadGet({ ids: Array(257).fill(THREAD) }), 'requestTooLarge')
+})
+
+test('a letter joins its conversation when a device has opened and checked it', async () => {
+  const fake = example()
+  const send = outcome => fake.deliver({ from: { name: 'Bob', address: 'bob@example.com' }, subject: 'Re: Hello', text: 'Yes.', threadId: THREAD, outcome })
+  const good = send('good'), unsure = send('notVerified')
+  assert.equal((await letter(fake.port, good)).threadId, null)
+  const { state } = await fake.port.encryptedEmailGet({ ids: [] })
+  await fake.port.letterOpen({ id: unsure })
+  assert.equal((await fake.port.encryptedEmailGet({ ids: [] })).state, state)
+  assert.equal((await fake.port.letterOpen({ id: good })).threadId, THREAD)
+  assert.deepEqual((await fake.port.encryptedEmailChanges({ sinceState: state })).updated, [good])
+  assert.deepEqual((await fake.port.threadGet({ ids: [THREAD] })).list, [{ id: THREAD, emailIds: [good] }])
+  await fake.port.letterOpen({ id: good })
+  assert.deepEqual((await fake.port.encryptedEmailChanges({ sinceState: state })).updated.length, 1)
 })
