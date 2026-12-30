@@ -248,6 +248,25 @@ def wait_for_pictures(*pages):
     for page in pages: until(page, '[...document.images].every(i=>i.complete)')
 
 
+def same_region(pictures, ours, theirs, region, what, errors, moving=False):
+    pages = ours, theirs
+    # Every animation of the styles, one second after its start.
+    for page in pages: page.evaluate('document.getAnimations().forEach(a=>{a.pause();a.currentTime=1000})')
+    a, b = ours.evaluate(BOXES, region), theirs.evaluate(BOXES, region)
+    first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
+    assert a == b, f'{what} differs: {first}'
+    if moving: return
+    for page in pages: page.evaluate(AFRESH)
+    x, y = (page.locator(region).first.screenshot() for page in pages)
+    far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
+    if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
+    if far > LIMIT or count > PIXELS:
+        if shots:
+            (shots / 'client.png').write_bytes(x)
+            (shots / 'prototype.png').write_bytes(y)
+        errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
+
+
 def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=False):
     """Compares one screen and what opens from it. Returns the number of regions. With motion on there are no pictures to compare."""
     platform, width, height, view, parts = screen
@@ -259,23 +278,8 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
 
     def both(region, step=''):
         nonlocal regions
-        what = f'{name} {step} {region}'
-        # Every animation of the styles, one second after its start.
-        for page in pages: page.evaluate('document.getAnimations().forEach(a=>{a.pause();a.currentTime=1000})')
-        a, b = ours.evaluate(BOXES, region), theirs.evaluate(BOXES, region)
-        first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
-        assert a == b, f'{what} differs: {first}'
         regions += 1
-        if moving: return
-        for page in pages: page.evaluate(AFRESH)
-        x, y = (page.locator(region).first.screenshot() for page in pages)
-        far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
-        if far > LIMIT or count > PIXELS:
-            if shots:
-                (shots / 'client.png').write_bytes(x)
-                (shots / 'prototype.png').write_bytes(y)
-            errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
+        same_region(pictures, ours, theirs, region, f'{name} {step} {region}', errors, moving)
 
     def rest(page):
         page.mouse.move(0, 0)
@@ -342,6 +346,287 @@ def compare(browser, client, proto, errors):
     print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
 
+# C08, signing in and out. The built app and page run as they are; only their fake is within reach here, and each call is written down.
+def with_fake(page, address, name, offline):
+    text = (root / 'dist' / name / 'app/sample.js').read_text()
+    given = 'watched((window.fake = createFake()).port)'
+    changes = [('createFake().port', given)] if name == 'app' else []
+    changes += [('const fake = createFake()', 'const fake = window.fake = createFake()'), ('return page\n', 'return watched(page)\n')]
+    if offline: changes.append((given, '(window.fake = createFake(), fake.offline(true), watched(fake.port))'))
+    for old, new in changes:
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    text += "\nconst watched = port => new Proxy(port, { get: (_, k) => typeof port[k] !== 'function' ? port[k] : a => { calls.push(k); return port[k](a) } })\n"
+    # A frozen target would forbid the proxy to answer with another function.
+    text = text.replace('new Proxy(port,', 'new Proxy({ ...port },')
+    page.add_init_script("window.calls=[];window.dropped=[];for(const f of ['removeItem','clear'])Storage.prototype[f]=()=>dropped.push(f);indexedDB.deleteDatabase=()=>dropped.push('deleteDatabase')")
+    page.route('**/app/sample.js', lambda r: r.fulfill(body=text, content_type='text/javascript'))
+    page.goto(address)
+
+
+MEMBER = "document.querySelectorAll('#app .label').length+(document.querySelector('.profile img')||document.querySelector('.profile')?.innerText?1:0)"
+OPEN = "!document.querySelector('.gate')&&document.querySelectorAll('#app .label').length===4"
+
+
+def session(browser, app_origin, page_origin, errors):
+    said = []
+
+    def fresh(name='app', width=1280, height=800, offline=False, dark=False):
+        origin = app_origin if name == 'app' else page_origin
+        page = browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce')
+        watch(page, origin, errors)
+        page.on('console', lambda m: said.append(m.text))
+        page.clock.install()
+        with_fake(page, origin + ('?theme=dark' if dark else ''), name, offline)
+        if not offline: ready(page)
+        return page
+
+    def gate(page, title):
+        until(page, f"document.querySelector('.gate h1')?.textContent==={title!r}")
+
+    def alert(page, text, where='.gate'):
+        until(page, f"document.querySelector('{where} [role=alert]')?.textContent.startsWith({text!r})")
+
+    def notice(page, text):
+        until(page, f"document.querySelector('#notice').textContent.startsWith({text!r})")
+
+    def leave(page):
+        page.click('[data-do=profile]')
+        page.click('.dialog [data-do=signOut]')
+
+    def type_password(page, password):
+        page.fill('.gate input', password)
+        page.keyboard.press('Enter')
+
+    def nowhere(page, *secrets):
+        left = page.evaluate("[document.documentElement.outerHTML,...[...document.querySelectorAll('input')].map(i=>i.value),location.href,JSON.stringify(history.state),JSON.stringify({...localStorage}),JSON.stringify({...sessionStorage}),document.cookie].join(' ')")
+        for secret in secrets: assert secret not in left + ' '.join(said), 'a password was left behind'
+
+    def count(page, name):
+        return page.evaluate(f"calls.filter(c=>c==='{name}').length")
+
+    # Signing out drops the member from the window and from its memory, also what a card holds and what is still on its way.
+    page = fresh()
+    page.evaluate("""async()=>{
+      const {onForget}=await import('/app/state.js'),{loadNavigation}=await import('/app/main.js')
+      onForget(()=>{window.told=(window.told??0)+1})
+      const late=new Promise(go=>{window.letGo=go})
+      window.loading=loadNavigation({sessionGet:async()=>{await late;return {name:'Late',address:'late@example.com'}},mailboxGet:async()=>({list:[]})})
+    }""")
+    assert page.evaluate(MEMBER) == 5, 'the member is not in the window'
+    leave(page)
+    gate(page, 'Welcome back')
+    page.evaluate('async()=>{letGo();await loading}')
+    state = page.evaluate("import('/app/state.js').then(({state})=>({me:state.me,boxes:state.mailboxes.length,counts:Object.keys(state.counts).length,told:window.told}))")
+    assert state == {'me': {'name': '', 'address': ''}, 'boxes': 0, 'counts': 0, 'told': 1}, state
+    assert page.evaluate(MEMBER) == 0, 'the member is still in the window'
+    # The gate stays, by Escape and by its other buttons, and holds the keyboard.
+    page.keyboard.press('Escape')
+    page.click('.gate [data-do=recover]')
+    page.click('.gate [data-do=gateTheme]')
+    gate(page, 'Welcome back')
+    page.focus('.gate input')
+    for want in ('BUTTON', 'recover', 'join', 'gateTheme', 'INPUT'):
+        page.keyboard.press('Tab')
+        assert page.evaluate("document.activeElement.dataset.do??document.activeElement.tagName") == want, f'Tab does not reach {want}'
+        # The prototype marks the field by its border and a shadow, all else by an outline.
+        assert page.evaluate("(s=>s.outlineStyle!=='none'||s.boxShadow!=='none')(getComputedStyle(document.activeElement))"), f'no mark of the focus on {want}'
+
+    # A wrong password, a wait, no answer: said in the form, the field is empty, and nothing is tried again by itself.
+    type_password(page, 'wrong-secret-1')
+    alert(page, 'Wrong password. Try again.')
+    assert page.evaluate('document.activeElement.name') == 'password'
+    nowhere(page, 'wrong-secret-1')
+    page.evaluate("fake.refuse('login','rateLimit',{retryAfter:137})")
+    before = count(page, 'login')
+    type_password(page, 'sample password')
+    alert(page, 'Too many attempts. Try again in 2 minutes 17 seconds.')
+    page.clock.fast_forward(600_000)
+    page.wait_for_timeout(200)
+    assert count(page, 'login') == before + 1, 'a login was tried again by itself'
+    gate(page, 'Welcome back')
+    nowhere(page, 'sample password')
+    page.evaluate("fake.loseAnswer('login',{ran:false})")
+    type_password(page, 'sample password')
+    alert(page, 'The server did not answer. Try again.')
+    type_password(page, 'sample password')
+    until(page, OPEN)
+    nowhere(page, 'sample password')
+
+    # A logout that did not happen, or that nobody knows of, leaves the mailbox open and says so.
+    for ran in ('false', 'true'):
+        page.evaluate("fake.loseAnswer('logout',{ran:%s})" % ran)
+        leave(page)
+        notice(page, 'The server did not answer. We do not know whether you are signed out.')
+        assert page.evaluate(MEMBER) == 5
+        page.click('#notice button')
+        gate(page, 'Welcome back')
+        type_password(page, 'sample password')
+        until(page, OPEN)
+    page.evaluate("fake.refuse('logout','rateLimit',{retryAfter:60})")
+    leave(page)
+    notice(page, 'You are still signed in. Too many attempts. Try again in 1 minute.')
+
+    # A new password: the old one first, and "not known" is never "failed".
+    def change(current, new, again=None):
+        for name, value in (('current', current), ('fresh', new), ('again', again or new)): page.fill(f'.dialog [name={name}]', value)
+        page.keyboard.press('Enter')
+    page.click('[data-do=profile]')
+    page.click('.dialog [data-do=newPassword]')
+    before = page.evaluate('calls.length')
+    change('sample password', 'new-secret-22', 'new-secret-23')
+    alert(page, 'The two new passwords are not the same.', '.dialog')
+    assert page.evaluate('calls.length') == before, 'something was sent'
+    change('wrong-secret-1', 'new-secret-22')
+    alert(page, 'The current password is wrong.', '.dialog')
+    assert count(page, 'passwordSet') == 0
+    page.evaluate("fake.refuse('passwordSet','weakPassword')")
+    change('sample password', 'new-secret-22')
+    alert(page, 'This password is too weak.', '.dialog')
+    page.evaluate("fake.refuse('passwordSet','rateLimit',{retryAfter:75})")
+    change('sample password', 'new-secret-22')
+    alert(page, 'Your password has not changed. Too many attempts. Try again in 1 minute 15 seconds.', '.dialog')
+    page.evaluate("fake.loseAnswer('passwordSet',{ran:true})")
+    change('sample password', 'new-secret-22')
+    alert(page, 'The server did not answer. We do not know yet whether the password changed.', '.dialog')
+    nowhere(page, 'new-secret-22', 'sample password')
+    # The member closes the dialog while the call runs: the answer is still told.
+    page.evaluate("fake.loseAnswer('passwordSet',{ran:false})")
+    for name, value in (('current', 'new-secret-22'), ('fresh', 'new-secret-33'), ('again', 'new-secret-33')): page.fill(f'.dialog [name={name}]', value)
+    page.evaluate("document.querySelector('.dialog form').requestSubmit();document.querySelector('.dialog [data-do=close]').click()")
+    notice(page, 'The server did not answer. We do not know yet whether the password changed.')
+    page.click('[data-do=profile]')
+    page.click('.dialog [data-do=newPassword]')
+    change('new-secret-22', 'new-secret-33')
+    notice(page, 'Your password has changed')
+    assert page.query_selector('.dialog') is None and page.evaluate('document.activeElement.dataset.do') == 'profile', 'the focus did not go back'
+    nowhere(page, 'new-secret-22', 'new-secret-23', 'new-secret-33', 'sample password')
+    leave(page)
+    gate(page, 'Welcome back')
+    type_password(page, 'new-secret-33')
+    until(page, OPEN)
+
+    # Suspended: the window is covered, and "Try again" opens it once the server says so.
+    page.evaluate('fake.suspend(true)')
+    leave(page)
+    gate(page, 'Account suspended')
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(200)
+    gate(page, 'Account suspended')
+    page.evaluate('fake.suspend(false)')
+    page.keyboard.press('Enter')
+    until(page, OPEN)
+
+    # What does not end every screen is the caller's: `refused` says no, and covers nothing.
+    for error in ("{type:'limit'}", "{type:'notKnown'}", "{type:'forbidden'}", "new TypeError('a bug')"):
+        assert page.evaluate("import('/app/registry.js').then(({refused})=>refused(%s))" % error) is False, error
+    assert page.evaluate("import('/app/registry.js').then(({refused})=>refused(new TypeError('a bug'),true))") is False
+    assert page.evaluate(OPEN)
+
+    # Removed: no call follows, so no key, token or stored thing is deleted, and nothing of the member stays in the window.
+    page.evaluate('fake.revoke()')
+    asked = page.evaluate("async()=>{const {refused}=await import('/app/registry.js');calls.length=0;try{await fake.port.sessionGet()}catch(e){return [e.type,refused(e),refused(e)]}}")
+    assert asked == ['deviceRevoked', True, True], asked
+    gate(page, 'This device was removed')
+    page.wait_for_timeout(200)
+    assert page.evaluate('[calls.length,dropped.length]') == [0, 0], page.evaluate('[calls,dropped]')
+    assert page.evaluate(MEMBER) == 0
+    page.keyboard.press('Enter')
+    page.wait_for_timeout(200)
+    gate(page, 'This device was removed')
+    asked = page.evaluate('[...calls,...dropped]')
+    assert asked and set(asked) <= {'sessionGet', 'mailboxGet', 'encryptedEmailQuery'}, asked
+    page.close()
+
+    # A second refusal keeps what is typed. A login of a removed device: the port gives no reason, so the page gives none.
+    page = fresh()
+    leave(page)
+    gate(page, 'Welcome back')
+    page.fill('.gate input', 'half a pass')
+    page.evaluate("import('/app/registry.js').then(({refused})=>refused({type:'signedOut'}))")
+    assert page.input_value('.gate input') == 'half a pass'
+    page.evaluate('fake.revoke()')
+    type_password(page, 'sample password')
+    gate(page, 'This device is not accepted')
+    page.close()
+
+    # No connection from the start.
+    page = fresh(offline=True)
+    gate(page, 'No connection')
+    page.wait_for_timeout(300)
+    assert count(page, 'sessionGet') == 1, 'it was tried again by itself'
+    page.evaluate('fake.offline(false)')
+    page.keyboard.press('Enter')
+    until(page, OPEN)
+    page.close()
+
+    # The page: signing out works, and there is no field for a password and no new password.
+    page = fresh('page')
+    page.click('[data-do=profile]')
+    assert page.query_selector('.dialog [data-do=newPassword]') is None
+    page.click('.dialog [data-do=signOut]')
+    gate(page, 'Welcome back')
+    assert page.query_selector('.gate input') is None and 'Not built yet' in page.inner_text('.gate')
+    assert page.evaluate(MEMBER) == 0 and page.evaluate('localStorage.length') == 0
+    wait_for_pictures(page)
+    if shots: page.screenshot(path=shots / 'c08-page-sign-in.png')
+    page.close()
+
+    # Every page of the gate and both dialogs, wide and narrow, light and dark: they fit, and the button is in the window.
+    for width, height in ((1280, 800), (360, 780)):
+        for dark in (False, True):
+            page = fresh(width=width, height=height, dark=dark)
+            for step in ('profile', 'newPassword', 'signedOut', 'deviceRevoked', 'accountSuspended', 'forbidden', 'keyNotAccepted', 'notKnown', 'rateLimit', 'serverFail'):
+                if step in ('profile', 'newPassword'): page.evaluate("name=>import('/app/main.js').then(m=>{m.action(name)})", step)
+                else: page.evaluate("type=>import('/app/registry.js').then(({refused})=>refused({name:'PortError',type,retryAfter:137},true))", step)
+                page.wait_for_selector('.dialog' if step in ('profile', 'newPassword') else '.gate')
+                wait_for_pictures(page)
+                if shots: page.screenshot(path=shots / f'c08-{step}-{width}-{"dark" if dark else "light"}.png')
+                assert page.evaluate("document.documentElement.scrollWidth<=innerWidth&&[...document.querySelectorAll('.gateBox,.authBody,.dialog')].every(e=>e.scrollWidth<=e.clientWidth)"), f'{step} {width}: scrolls sideways'
+                if step != 'profile': assert page.evaluate("document.querySelector('#panel .primary').getBoundingClientRect().bottom<=innerHeight"), f'{step} {width}: the button is outside'
+            page.close()
+    print('session: sign in, sign out, new password, removed, suspended and no connection work, and no password is left behind')
+
+
+def session_look(browser, app_origin, page_origin, proto, errors):
+    """The gate with its form, and the workspace dialog, against the prototype's without the rows that ours cannot have."""
+    regions, pictures = 0, browser.new_page()
+    for dark in (False, True):
+        for width, height in ((1440, 920), (360, 780)):
+            query = '?platform=web&view=mail' + ('&theme=dark' if dark else '')
+            for origin, region in ((app_origin, '.gateBox'), (page_origin, '.dialog')):
+                ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce') for _ in range(2)]
+                watch(ours, origin, errors)
+                for page, address in ((ours, origin), (theirs, proto + 'index.html')):
+                    page.clock.set_fixed_time('2026-04-08T12:00:00')
+                    page.goto(address + query)
+                    ready(page)
+                    page.click('[data-do=profile]')
+                    if region == '.gateBox':
+                        page.click('.dialog [data-do=signOut]')
+                        page.wait_for_selector('.gate form')
+                if region == '.gateBox':
+                    theirs.evaluate("""()=>{
+                      document.querySelectorAll('.endpoint,label:has(.username),.badges,.explore').forEach(e=>e.remove())
+                      const field=document.querySelector('.gate label'),input=field.querySelector('input')
+                      field.firstChild.data='Password';input.value='';input.readOnly=false;input.removeAttribute('aria-label')
+                    }""")
+                else:
+                    theirs.evaluate("""([name,address])=>{
+                      document.querySelector('.dialog [data-do="office:overview"]')?.remove()
+                      document.querySelector('.callout strong').textContent=name;document.querySelector('.callout small').textContent=address
+                    }""", ours.evaluate("[...document.querySelectorAll('.callout strong,.callout small')].map(e=>e.textContent)"))
+                for page in pages:
+                    page.mouse.move(0, 0)
+                    page.evaluate("document.activeElement.blur();document.querySelector('.panes').style.visibility='hidden'")
+                wait_for_pictures(*pages)
+                same_region(pictures, ours, theirs, region, f'C08 {width} {"dark" if dark else "light"} {region}', errors)
+                regions += 1
+                for page in pages: page.close()
+    assert regions == 8, regions
+    print(f'look of C08: {regions} regions compared with the prototype, with the same limits')
+
+
 if shots: shots.mkdir(parents=True, exist_ok=True)
 servers, errors = [], []
 try:
@@ -352,10 +637,13 @@ try:
             servers.append(server)
             load(browser, origin, name, errors)
             if name == 'page': page_origin = origin
+            else: app_origin = origin
         keyboard(browser, page_origin, errors)
         flight(browser, page_origin, errors)
         server, proto = serve(root / 'prototype')
         servers.append(server)
+        session(browser, app_origin, page_origin, errors)
+        session_look(browser, app_origin, page_origin, proto, errors)
         compare(browser, page_origin, proto, errors)
         browser.close()
 finally:

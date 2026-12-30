@@ -17,6 +17,7 @@ onAction('newPassword', () => show('New password', html`<form autocomplete="off"
 onSubmit('newPasswordForm', async ({ current, fresh, again }, form) => {
   form.reset()
   const fail = text => {
+    if (!form.isConnected) return toast(text, null, 12000) // the member closed the dialog while the call ran
     say(form, text)
     form.elements.current.focus({ preventScroll: true })
   }
@@ -30,7 +31,6 @@ onSubmit('newPasswordForm', async ({ current, fresh, again }, form) => {
     if (e.type === 'weakPassword') return fail(`This password is too weak. It also opens your mail in the browser, so it needs at least ${LIMITS.webPasswordChars} characters and must not be a common one.`)
     return turnedAway(e) || fail(`Your password has not changed. ${reason(e)}`)
   }
-  if (!form.isConnected) return toast('Your password has changed')
-  close()
+  if (form.isConnected) close()
   toast('Your password has changed')
 })

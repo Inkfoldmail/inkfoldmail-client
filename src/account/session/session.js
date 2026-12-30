@@ -46,7 +46,7 @@ onRefused((error, opening) => {
   // Several calls are often refused at once. The second refusal must not empty the field in which the member types.
   if (!opening && dialogOpen() === 'gate' && shown === error.type) return true
   if (['signedOut', 'keysChanged'].includes(error.type)) signIn()
-  else if (opening || ['deviceRevoked', 'accountSuspended'].includes(error.type)) block(error)
+  else if ((opening && error.name === 'PortError') || ['deviceRevoked', 'accountSuspended'].includes(error.type)) block(error)
   else return false
   if (dialogOpen() === 'gate') shown = error.type
   return true
@@ -54,7 +54,10 @@ onRefused((error, opening) => {
 
 /** Loads the mailbox and shows it, or the reason why not. */
 export async function enter() {
-  try { await loadNavigation(port) } catch (e) { return refused(e, true) }
+  try { await loadNavigation(port) } catch (e) {
+    if (refused(e, true)) return
+    toast('Your folders could not be loaded')
+  }
   if (dialogOpen() === 'gate') close()
 }
 
