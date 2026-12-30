@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFake } from '../../fake/fake.js'
 import { sample } from '../../fake/sample.js'
+import { PortError } from '../../port/port.js'
 import { news } from '../../fake/testing.js'
 import { change, state } from '../../app/state.js'
 import { boxOf, createStore } from './store.js'
@@ -123,6 +124,16 @@ test('a list of more than 256 comes page by page, without a gap and without a do
   for (let i = 0; i < 3; i++) { store.more(); await settle() }
   assert.deepEqual(subjects(store), Array.from({ length: 600 }, (_, i) => `Letter ${600 - i}`))
   for (const [name, args] of calls) if (name === 'encryptedEmailGet') assert.ok(args.ids.length <= 256)
+})
+
+test('an answer that would be too long for the server is asked for in halves', async () => {
+  const { store } = await open(many(100), {}, ({ port }) => ({
+    async encryptedEmailGet(args) {
+      if (args.ids.length > 30) throw new PortError('requestTooLarge')
+      return port.encryptedEmailGet(args)
+    },
+  }))
+  assert.deepEqual([store.trouble, store.rows().length], [null, 100])
 })
 
 test('one hour with more letters than a page does not stop the list', async () => {

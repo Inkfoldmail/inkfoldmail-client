@@ -84,8 +84,13 @@ test('beside rows of another card no letter opens by itself', async () => {
   assert.equal(state.letter, null)
 })
 
-test('after the session has ended the list holds no letter', () => {
+test('after the session has ended the list holds no letter, and no news come any more', async () => {
+  let closed = 0
+  const fake = createFake(), { newsOpen } = fake.port
+  await begin({ port: { ...fake.port, newsOpen: async args => { const { close } = await newsOpen(args); return { close() { closed++; close() } } } } })
+  assert.equal(closed, 0)
   forget()
+  assert.equal(closed, 1)
   const out = draw()
   assert.deepEqual(state.list, [])
   assert.doesNotMatch(out, /class="row|Kyoto/)

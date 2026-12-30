@@ -92,7 +92,7 @@ test('a style takes numbers and checked colours only', () => {
 test('the name of an attribute cannot be hidden from the check', () => {
   const x = 'javascript:alert(1)', far = [`<a href${' '.repeat(100)}="`, '"></a>']
   for (const make of [
-    () => html`<a href=${html`"${x}"`}></a>`, () => html`<a href${html`="${x}"`}></a>`, () => html`<a hr${html`ef="${x}"`}></a>`,
+    () => html`<a href=${html`"${x}"`}></a>`, () => html`<a href${html`="${x}"`}></a>`, () => html`<a href ${html`="${x}"`}></a>`, () => html`<a hr${html`ef="${x}"`}></a>`,
     () => html`<a ${html`hr`}${html`ef="${x}"`}></a>`, () => html`<a ${html`${html`hr`}${html`ef="${x}"`}`}></a>`, () => html(far, x),
     () => html`<a ${html`href`}="${x}"></a>`, () => html`<a hr${null}ef="${x}"></a>`, () => html`<a title="t"href="${x}"></a>`,
     () => html`<a ${html`title="t"`}href="${x}"></a>`,
@@ -109,6 +109,7 @@ test('attributes from html stand after a space, one after the other', () => {
   assert.equal(String(html`<b ${html`lang="${'en'}"`} ${html`hidden`} ${html`title = "${'t'}"`}></b>`), '<b lang="en" hidden title = "t"></b>')
   assert.equal(String(html`<b class="x" ${html`${html`lang="${'en'}"`}`}></b>`), '<b class="x" lang="en"></b>')
   assert.throws(() => html`<b ${[html`lang="en"`, html`hidden`]}></b>`, /space/)
+  assert.throws(() => html`<b title ${html`=x`}></b>`, /name/)
 })
 
 test('every attribute that loads something takes a checked address, and one that styles or runs something takes no value', () => {
