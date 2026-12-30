@@ -313,6 +313,21 @@ for (const news of [true, false]) test(`a first start without a connection says 
   assert.deepEqual([store.trouble, store.rows().length], [null, 11])
 })
 
+test('a mailbox that opens again after a suspension has its letters again', async () => {
+  const { fake, store } = await open()
+  fake.suspend(true)
+  await store.connect()
+  assert.equal(store.trouble, 'accountSuspended')
+  store.ensure()
+  await settle()
+  assert.equal(store.trouble, 'accountSuspended')
+  fake.suspend(false)
+  change({ mailboxes: (await fake.port.mailboxGet({ ids: null })).list }) // C08's "Try again"
+  store.ensure()
+  await settle()
+  assert.deepEqual([store.trouble, store.rows().length], [null, 11])
+})
+
 test('a refused change of many counts no letter that was already so', async () => {
   const { fake, store } = await open()
   fake.refuse('encryptedEmailSet', 'rateLimit', { retryAfter: 5 })

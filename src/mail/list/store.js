@@ -69,7 +69,7 @@ export function createStore(core, { changed, navigate }) {
   /** How far each list is loaded, by its filter: down to `hour`, or `done`. */
   const views = new Map()
   let token = null, boxes = null, live = null, begun = false, ended = false
-  let trouble = null, timer, wait = FIRST_WAIT, tail = Promise.resolve()
+  let trouble = null, failedWith = null, timer, wait = FIRST_WAIT, tail = Promise.resolve()
 
   const call = (name, args) => { if (ended) throw new PortError('signedOut'); return core[name](args) }
   const entries = () => Math.min(state.me.limits?.entries ?? LIMITS.entries, LIMITS.entries)
@@ -87,6 +87,7 @@ export function createStore(core, { changed, navigate }) {
     if (e.name !== 'PortError') throw e
     if (ended) return
     trouble = e.type
+    failedWith = state.mailboxes
     clearTimeout(timer)
     if (refused(e) || !['notKnown', 'serverUnavailable'].includes(trouble)) return
     timer = setTimeout(connect, wait)
@@ -173,6 +174,7 @@ export function createStore(core, { changed, navigate }) {
   /** Opens the news and catches up with what happened before. After a failure it asks for the folders too: they may never have come. */
   function connect() {
     begun = true
+    failedWith = null
     clearTimeout(timer)
     return attempt(async () => {
       if (trouble) await navigate()
@@ -288,7 +290,8 @@ export function createStore(core, { changed, navigate }) {
     /** Loads the list on the screen, if that has not begun. After a new login it connects as soon as the folders are there. */
     ensure() {
       const view = viewNow()
-      if (!begun && state.mailboxes.length) connect()
+      // Folders that came after a failure mean that the server answers again: C08's "Try again" loads them.
+      if ((!begun || (failedWith && failedWith !== state.mailboxes)) && state.mailboxes.length) connect()
       if (!view.loaded) load(view)
     },
     /** Loads more of it, for a member who comes to its end. */
