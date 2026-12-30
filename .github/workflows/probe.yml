@@ -1,0 +1,63 @@
+name: Probe (temporary)
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run; runs on main never cancel each other.
+concurrency:
+  group: probe-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: ["013", "4"]
+        flags: ["", "--num-raster-threads=1", "--disable-checker-imaging", "--num-raster-threads=1 --disable-checker-imaging"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+          package-manager-cache: false
+
+      # 3.14 knows the types of .webp, .woff2 and .ttf by itself; the build needs all three.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14.11"
+          pip-version: "26.3.1"
+
+      - name: Install Playwright and its Chromium
+        run: |
+          python -m pip install --require-hashes --only-binary :all: -r tools/ci/requirements.txt
+          python -m playwright install --no-shell chromium
+
+      # The checks start whatever "chromium" is on the PATH, and the runner may bring its own.
+      - name: Put the pinned Chromium first on the PATH
+        run: |
+          echo "the runner's own: $(command -v chromium || echo none)"
+          mkdir "$RUNNER_TEMP/bin"
+          ln -s "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome "$RUNNER_TEMP/bin/chromium"
+          "$RUNNER_TEMP/bin/chromium" --version
+          "$RUNNER_TEMP/bin/chromium" --version | grep -qE ' 161\.0\.8219\.4( |$)'
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: The PATH leads to the pinned Chromium
+        run: test "$(command -v chromium)" = "$RUNNER_TEMP/bin/chromium"
+
+      - name: Build the client's page and app
+        run: npm run build
+
+      - name: Draw each region many times
+        env:
+          CASES: ${{ matrix.cases }}
+          FLAGS: ${{ matrix.flags }}
+        run: python tools/ci/probe.py "$RUNNER_TEMP/pics" $([ "$CASES" = 4 ] && echo 150 || echo 60) $FLAGS
