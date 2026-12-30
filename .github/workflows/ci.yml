@@ -7,6 +7,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run; runs on main never cancel each other.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   prototype:
     runs-on: ubuntu-24.04
@@ -38,8 +43,11 @@ jobs:
           mkdir "$RUNNER_TEMP/bin"
           ln -s "$HOME"/.cache/ms-playwright/chromium-*/chrome-linux64/chrome "$RUNNER_TEMP/bin/chromium"
           "$RUNNER_TEMP/bin/chromium" --version
-          "$RUNNER_TEMP/bin/chromium" --version | grep -qF ' 161.0.8219.4'
+          "$RUNNER_TEMP/bin/chromium" --version | grep -qE ' 161\.0\.8219\.4( |$)'
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: The PATH leads to the pinned Chromium
+        run: test "$(command -v chromium)" = "$RUNNER_TEMP/bin/chromium"
 
       - name: Copy the prototype out of the checkout
         run: mkdir "$RUNNER_TEMP/work" && cp -R prototype "$RUNNER_TEMP/work/"
