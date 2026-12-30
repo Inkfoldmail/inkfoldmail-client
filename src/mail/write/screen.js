@@ -31,11 +31,16 @@ let told = null
 /** Begins with an empty outbox over this port. The check in the browser hands in a fake server of its own. */
 export function open(given, drafts = []) {
   port = given
+  empty(drafts)
+  count()
+}
+
+function empty(drafts) {
   outbox = createOutbox(port, drafts)
   writing = null
   picked = {}
   names = new Map(drafts.flatMap(d => d.people ?? []).map(p => [p.address, p.name]))
-  count()
+  told = null
 }
 
 const planned = row => row.planned && row.state === 'held'
@@ -426,10 +431,5 @@ onStart(given => {
   window.addEventListener('beforeunload', e => { if (unsaved()) e.preventDefault() })
 })
 
-// The page forgets everything. The app's drafts and letters stay for the member who signs in again, with what stood in the editor.
-onForget(() => {
-  if (!port) return
-  if (!('login' in port)) return open(port)
-  if (writing?.changed) save()
-  writing = null
-})
+// With the session go the drafts, the letters and what stands in the editor, on the page and in the app.
+onForget(() => { if (port) empty([]) })

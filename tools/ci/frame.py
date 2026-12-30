@@ -453,9 +453,18 @@ def sending(browser, origin, errors):
     page.wait_for_timeout(300)
     assert page.query_selector('.gate') and page.query_selector('.journey') is None, 'a letter on its way took the page away'
     assert page.inner_text('aside [data-do="folder:Drafts"]').strip() == 'Drafts', 'a letter on its way is a draft as well'
-    # The end of the session leaves nothing on the page.
-    page.evaluate("async()=>{const s=await import('/app/state.js'),{render}=await import('/app/frame.js'),{close}=await import('/ui/dialog.js');s.forget();close();s.change({folder:'Drafts'});render()}")
-    assert SECRET not in page.content() and page.query_selector('.row') is None, 'something of a letter stayed'
+    # The end of the session drops the drafts and the letters, in the app as well.
+    for app in (True, False):
+        begin()
+        if app: page.evaluate('write.open(fake.port)')
+        page.evaluate(ACT, 'compose')
+        fill()
+        key('Escape')
+        notice('Draft saved')
+        page.evaluate(ACT, 'compose')
+        fill()
+        page.evaluate("async()=>{const s=await import('/app/state.js'),{render}=await import('/app/frame.js'),{close}=await import('/ui/dialog.js');s.forget();close();s.change({folder:'Drafts'});render()}")
+        assert SECRET not in page.content() and page.query_selector('.row') is None, 'something of a letter stayed'
     assert not any(SECRET in line for line in said), 'the text of a letter is in a log'
     # A narrow window.
     page.set_viewport_size({'width': 360, 'height': 780})
@@ -489,10 +498,6 @@ BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.q
 # So a region may have pixels that are off by 1, and at most 24 of them: the 9 that were measured, with a margin.
 # Raise either number only with a new measurement, written here and shown in the pull request.
 LIMIT, PIXELS = 1, 24
-# Measured in run 52790598069: one window that nothing changed, drawn eleven times, differed from its own first picture by 151 pixels, by up
-# to 5 of 255, in nine of them. The same 151 pixels had failed against the prototype. So a pair over the limits is drawn again, at most
-# this often in all. The limits stay, and what really differs does so in every drawing.
-DRAWINGS = 5
 DIFFERENCE = """async both=>{
  const [a,b]=await Promise.all(both.map(async data=>{
   const im=new Image();im.src='data:image/png;base64,'+data;await im.decode()
@@ -533,6 +538,16 @@ WRITER = """()=>{
 }"""
 
 
+# Before a picture of the editor: the fonts and pictures are there, no animation runs, and no field has the focus or a caret.
+STILL = """async()=>{
+ document.activeElement.blur()
+ for(const e of document.querySelectorAll('.dialog :is(input,textarea,select)'))e.style.caretColor='transparent'
+ await document.fonts.ready
+ await Promise.all([...document.images].map(i=>i.decode().catch(()=>{})))
+ await Promise.all(document.getAnimations().map(a=>a.finished))
+}"""
+
+
 def writer(ours, theirs, pages, both, rest, keep, wide):
     """The folder Drafts and the editor of C07 against the prototype's."""
     def act(name):
@@ -559,12 +574,14 @@ def writer(ours, theirs, pages, both, rest, keep, wide):
     theirs.evaluate(WRITER)
     for page in pages: page.evaluate("document.querySelector('#addresses').replaceChildren()")
     for page in pages: page.evaluate("document.querySelector('.panes').style.visibility='hidden'")
+    for page in pages: page.evaluate(STILL)
     both('.dialog', 'editor')
     keep('-editor')
     for page in pages:
         page.fill('[name=body]', '**Kyoto** and *tea*\n__Friday__ ~~Monday~~')
         for step in ('copies', 'schedule', 'format:preview'): page.click(f'[data-do="{step}"]')
         rest(page)
+        page.evaluate(STILL)
     both('.dialog', 'editor with everything open')
     keep('-editor-open')
 
@@ -577,12 +594,10 @@ def same_region(pictures, ours, theirs, region, what, errors, moving=False):
     first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
     assert a == b, f'{what} differs: {first}'
     if moving: return
-    for _ in range(DRAWINGS):
-        for page in pages: page.evaluate(AFRESH)
-        x, y = (page.locator(region).first.screenshot() for page in pages)
-        far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
-        if far <= LIMIT and count <= PIXELS: break
+    for page in pages: page.evaluate(AFRESH)
+    x, y = (page.locator(region).first.screenshot() for page in pages)
+    far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
+    if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
     if far > LIMIT or count > PIXELS:
         if shots:
             (shots / 'client.png').write_bytes(x)
