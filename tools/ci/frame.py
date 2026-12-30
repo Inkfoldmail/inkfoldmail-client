@@ -363,6 +363,17 @@ LISTS = [
     ('add-label', ['addLabel'], None, '.dialog'), ('actions', ['more'], None, '.dialog'), ('tools', ['filters'], None, '.dialog'),
 ]
 LIST_WINDOWS = [('web', 1440, 920), ('web', 1000, 800), ('web', 360, 780), ('ios', 390, 844)]
+
+
+def act(page, script, arg=None):
+    """Runs a script of the page that gives a promise, and waits for its end. Playwright's own waiting broke off now and then
+    ("Promise was collected", which it reports as a navigation), so the page keeps the promise and is asked."""
+    page.evaluate("()=>{window.step=''}")
+    page.evaluate(f"arg=>{{({script})(arg).then(()=>{{window.step='done'}},e=>{{window.step=String(e)}})}}", arg)
+    until(page, "window.step!==''")
+    assert page.evaluate('window.step') == 'done', page.evaluate('window.step')
+
+
 CLIENT = "cmd=>import('/app/main.js').then(m=>m.action(cmd))"
 # Two texts of the prototype speak of its demonstration; they are in the list of changed texts in section b of the plan. The buttons
 # below a letter are C06's, and they move the notice.
@@ -391,9 +402,9 @@ def lists(browser, client, proto, errors):
                 # The draft is C07's. On a narrow window the client opens no letter by itself, and these two act on the open one.
                 theirs.evaluate("mail=mail.filter(m=>m.box!=='Drafts');render()")
                 if ours.evaluate("document.body.classList.contains('mobile')") and name in ('actions', 'move'):
-                    ours.evaluate("import('/app/state.js').then(s=>s.change({letter:'eE'}))")
+                    act(ours, "()=>import('/app/state.js').then(s=>s.change({letter:'eE'}))")
                 for step in mine:
-                    ours.evaluate(CLIENT, step)
+                    act(ours, CLIENT, step)
                     until(ours, "document.querySelector('.mails').ariaBusy!=='true'")
                 for step in mine if other is None else other: theirs.evaluate('cmd=>action(cmd)', step)
                 theirs.evaluate(WITHOUT_DEMO)
@@ -432,7 +443,7 @@ def letters(browser, origin, errors):
     def opened():
         page.goto(origin)
         ready(page)
-        page.evaluate(OWN_SERVER)
+        act(page, OWN_SERVER)
         until(page, rows + '===11')
 
     def focus(want, what):
@@ -496,10 +507,10 @@ def letters(browser, origin, errors):
         page.wait_for_selector('.mails .queueNote')
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         if shots: page.screenshot(path=shots / f'list-offline-{name}.png')
-        page.evaluate(CLIENT, 'folder:Archive')
+        act(page, CLIENT, 'folder:Archive')
         page.wait_for_selector('.mails .empty [data-do=check]')
         if shots: page.screenshot(path=shots / f'list-offline-empty-{name}.png')
-        page.evaluate(CLIENT, 'folder:Inbox')
+        act(page, CLIENT, 'folder:Inbox')
     page.set_viewport_size({'width': 1440, 'height': 920})
     page.evaluate('server.offline(false)')
     page.click('[data-do=check]')

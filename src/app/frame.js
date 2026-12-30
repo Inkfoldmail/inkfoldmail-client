@@ -114,7 +114,9 @@ export function render() {
   markActive()
   if ($('.timeline')) $('.timeline').scrollTop = hours ?? 7.65 * 76
   if (scroller()) scroller().scrollTop = listTop
-  try { history.replaceState(null, '', `?platform=${platform}&view=${view}`) } catch { /* not where the window has no address */ }
+  // Only when it changes: news draw the window often, and a browser limits how often a page may do this.
+  const address = `?platform=${platform}&view=${view}`
+  try { if (location.search !== address) history.replaceState(null, '', address) } catch { /* not where the window has no address */ }
 }
 
 /** Draws the panes for a changed search and leaves the field in which the member is typing. */
