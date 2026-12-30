@@ -208,3 +208,25 @@ test('a full store is storageFull, and a repeat of a letter that is there is sti
   fake.storageFull(false)
   assert.ok((await send(fake, { id: id(1) })).created.k1)
 })
+
+// --- Quota (ui-endpoints 12.1)
+
+test('quotaGet: the form of the example, and what is charged', async () => {
+  const fake = example()
+  const quota = async () => (await fake.port.quotaGet({ ids: null })).list[0]
+  // Two letters of up to 64 KiB each: the size is rounded up
+  const both = { list: [{ id: 'singleton', used: 131072, hardLimit: 5368709120 }], notFound: [] }
+  assert.deepEqual(await fake.port.quotaGet({ ids: null }), both)
+  assert.deepEqual(await fake.port.quotaGet({ ids: ['singleton', 'other'] }), { ...both, notFound: ['other'] })
+  assert.deepEqual(await fake.port.quotaGet({ ids: [] }), { list: [], notFound: [] })
+  await refused(fake.port.quotaGet({}), 'invalidArguments')
+  await refused(fake.port.quotaGet({ ids: null, properties: ['used'] }), 'invalidArguments')
+  await refused(fake.port.quotaGet({ ids: Array(257).fill('singleton') }), 'requestTooLarge')
+  await send(fake)
+  assert.equal((await quota()).used, 131072 + 4096, 'a letter on its way out')
+  fake.settle(ID, 'sending')
+  fake.settle(ID, 'delivered')
+  assert.equal((await quota()).used, 131072 + 4096, 'the own copy, and no longer the one on its way')
+  fake.storageFull(true)
+  assert.equal((await quota()).used, 5368709120)
+})

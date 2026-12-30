@@ -56,12 +56,16 @@ export function access(world, door) {
   const base64url = b => btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '')
   const newId = () => [...draw(16)].map(b => b.toString(16).padStart(2, '0')).join('')
 
-  const live = () => [...world.devices.values()].filter(d => !d.revoked)
+  /** Whether this is the last app. A web device or a browser is no help to a member, so they do not count (SCR-071, 7). */
+  function lastApp(id, going) {
+    const apps = [...world.devices.values()].filter(d => d.kind === 1 && !d.revoked)
+    return apps.some(d => d.id === id) && apps.every(d => d.id === id || going.has(d.id))
+  }
   /** The devices of the signed list. With a full list a revoked one stays in it. */
   const listed = () => [...world.devices.values()].filter(d => !d.revoked || d.notRecorded)
-  function add(app, id) {
+  function add(app, id, kind = 1) {
     app.id = id
-    world.devices.set(id, { id, name: null, created: world.now, revoked: false, kind: 1 })
+    world.devices.set(id, { id, name: null, created: world.now, revoked: false, kind })
     world.listVersion++
   }
   function revoke(id) {
@@ -70,20 +74,33 @@ export function access(world, door) {
       world.listVersion++
       roomInList--
     }
-    Object.assign(device, { revoked: true, notRecorded: false })
+    block(id)
+    device.notRecorded = false
+  }
+  /** Revoked at the server; the signed list still has it. */
+  function block(id) {
+    const device = world.devices.get(id), was = device.revoked
+    Object.assign(device, { revoked: true, notRecorded: true })
     for (const app of world.apps) if (app.id === id) world.closeSocket(app)
+    if (!was) world.web.gone(device)
+  }
+  /**
+   * With an app or the web device go all browsers (SCR-082, 1.7; SCR-071, 8). For an app that was revoked before, only those that the
+   * list could not record then.
+   */
+  function reach(ids) {
+    const from = ids.map(id => world.devices.get(id)).filter(d => d.kind !== 3 && listed().includes(d))
+    const browsers = listed().filter(b => b.kind === 3 && from.some(d => !d.revoked || b.revoked))
+    return [...new Set([...ids, ...browsers.map(b => b.id)])]
   }
   /** Revokes all of them. The signed list records all or, without room, none (SCR-069, 6). Gives back those it does not have. */
   function revokeAll(ids) {
     const missing = ids.filter(id => listed().some(d => d.id === id))
-    if (missing.length <= roomInList) { missing.forEach(revoke); return [] }
-    for (const id of missing) {
-      world.devices.get(id).notRecorded = true
-      world.devices.get(id).revoked = true
-      for (const app of world.apps) if (app.id === id) world.closeSocket(app)
-    }
+    if (hasRoom(missing)) { missing.forEach(revoke); return [] }
+    missing.forEach(block)
     return missing
   }
+  const hasRoom = ids => ids.length <= roomInList
   const needsEdge = () => { if (!world.edge) throw new PortError('edgeUnreachable') }
 
   /** A link that this device made and that is not over. */
@@ -100,8 +117,8 @@ export function access(world, door) {
       const ids = [...new Set(args.ids ?? [...world.devices.keys()].sort())]
       return {
         list: ids.filter(id => world.devices.has(id)).map(id => {
-          const { name, created, revoked, kind } = world.devices.get(id)
-          return { id, name, created, revoked, kind, current: id === app.id }
+          const { name, created, revoked, notRecorded = false, kind } = world.devices.get(id)
+          return { id, name, created, revoked, notRecorded, kind, current: id === app.id }
         }),
         notFound: ids.filter(id => !world.devices.has(id)),
       }
@@ -123,12 +140,14 @@ export function access(world, door) {
       members(args, { ids: list(hexId, 1, LIMITS.devices) })
       const answer = { revoked: [], notRecorded: [], notRevoked: {} }, going = new Set()
       for (const id of new Set(args.ids)) {
-        const type = !world.devices.has(id) ? 'notFound' : live().every(d => d.id === id || going.has(d.id)) ? 'forbidden' : null
+        const type = !world.devices.has(id) ? 'notFound' : lastApp(id, going) ? 'forbidden' : null
         if (type) { answer.notRevoked[id] = { type }; continue }
         going.add(id)
       }
-      answer.notRecorded = revokeAll([...going])
-      answer.revoked = [...going].filter(id => !answer.notRecorded.includes(id))
+      // The web device goes only with web access as a whole
+      const all = reach([...going])
+      answer.notRecorded = revokeAll(all)
+      answer.revoked = all.filter(id => !answer.notRecorded.includes(id))
       return answer
     },
 
@@ -272,12 +291,15 @@ export function access(world, door) {
       if (world.state === 'suspended') throw new PortError('accountSuspended')
       needsEdge()
       if (recovery.version !== world.listVersion) throw new PortError('stateMismatch')
-      const ids = listed().map(d => d.id), leaving = args.revoke.length <= roomInList ? args.revoke.length : 0
+      const ids = listed().map(d => d.id)
+      // The web device and every browser always go (SCR-071, 6)
+      const all = [...new Set([...args.revoke, ...listed().filter(d => d.kind !== 1).map(d => d.id)])]
+      const leaving = hasRoom(all) ? all.length : 0
       if (!args.revoke.every(id => ids.includes(id))) throw new PortError('notRequest')
       if (ids.length - leaving >= LIMITS.devices) throw new PortError('tooManyDevices')
       world.password = args.password
       for (const other of world.apps) world.signOut(other)
-      const answer = { done: true, notRecorded: revokeAll(args.revoke) }
+      const answer = { done: true, notRecorded: revokeAll(all) }
       add(app, newId())
       recovery.done = { password: args.password, revoke: [...args.revoke], answer }
       return answer
@@ -286,7 +308,9 @@ export function access(world, door) {
 
   return {
     functions,
-    revoke,
+    /** The server alone revokes: no app signs a list, so the list does not have it. */
+    revoke(id) { if (!world.devices.get(id).revoked) reach([id]).forEach(block) },
+    list: { listed, add, reach, revokeAll, hasRoom, needsEdge, newId, draw, base64url },
     controls: {
       /** The text of the invite, the example of SCR-101. It is used already unless `createFake({ invited: true })` made the fake. */
       invite: `inkfoldmail://enrol?v=1&h=${HOST}&port=${PORT}&mode=tailnet&spki=${SPKI}&iid=${IID}&inst=${INSTALL}&acc=${ACC}&ck=${ROSTER}&s=${INVITE_SECRET}`,

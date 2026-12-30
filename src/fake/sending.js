@@ -1,5 +1,6 @@
 // Letters on their way out (SCR-061, 5; SCR-005, 6 to 8, and SCR-096 for `unknown`; `ui-endpoints.md` 11).
 import { LIMITS, PortError } from '../port/port.js'
+import { charged } from './mail.js'
 import { atMostEntries, bytes, createKey, hexId, integer, list, map, matches, members, object, oneOf, orNull, text } from './strict.js'
 
 const person = object({ name: text(0), address: v => text(3, 254)(v) && matches(/^[^\s@]+@[^\s@]+$/)(v) })
@@ -10,6 +11,7 @@ const outgoing = object(
     attachments: list(object({ name: text(1), type: text(1), bytes: v => v instanceof Uint8Array })),
   },
 )
+const QUOTA = 5_368_709_120 // the example's, ui-endpoints 12.1
 const submission = object({ id: hexId, letter: outgoing }, { holdUntil: orNull(integer(0)) })
 
 /** From which state to which others the server moves a submission. The member's cancel is not here. */
@@ -77,6 +79,17 @@ export function sending(world, door, mail) {
           return { id, recipientCount, holdUntil, state, failure, updated, letter: app.sent.get(id) ?? null }
         }),
         notFound: ids.filter(id => !rows.has(id)),
+      }
+    },
+
+    quotaGet(app, args) {
+      atMostEntries(args?.ids)
+      members(args, { ids: orNull(list(text(0))) })
+      const waiting = [...rows.values()].filter(r => !FINAL.includes(r.state)).reduce((sum, r) => sum + charged(size(letterOf(r.id))), 0)
+      const ids = [...new Set(args.ids ?? ['singleton'])]
+      return {
+        list: ids.includes('singleton') ? [{ id: 'singleton', used: full ? QUOTA : mail.used() + waiting, hardLimit: QUOTA }] : [],
+        notFound: ids.filter(id => id !== 'singleton'),
       }
     },
   }

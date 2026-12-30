@@ -17,7 +17,7 @@ test('deviceGet, deviceSet and deviceRevoke: the examples', async () => {
   const fake = createFake({ data })
   const port = fake.device('1'.repeat(32))
   assert.deepEqual(await port.deviceGet({ ids: [id, 'f'.repeat(32)] }),
-    { list: [{ id, name: 'Laptop', created: 1778803200, revoked: false, kind: 1, current: false }], notFound: ['f'.repeat(32)] })
+    { list: [{ id, name: 'Laptop', created: 1778803200, revoked: false, notRecorded: false, kind: 1, current: false }], notFound: ['f'.repeat(32)] })
   assert.deepEqual(await port.deviceSet({ update: { [id]: { name: 'Old laptop' }, ['f'.repeat(32)]: { name: 'x' } } }),
     { updated: { [id]: null }, notUpdated: { ['f'.repeat(32)]: { type: 'notFound' } } })
   assert.deepEqual((await devices(port)).map(d => [d.name, d.current]), [[null, true], ['Old laptop', false]])
