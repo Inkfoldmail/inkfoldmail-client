@@ -12,6 +12,9 @@ const root = fileURLToPath(new URL('../../', import.meta.url))
 /** The folders of C09, C10, C17 and C18. */
 export const APP_ONLY = ['account/join', 'account/devices', 'account/web', 'account/recover']
 
+/** The password and the new password of C08. The rest of that folder is in both builds. */
+export const APP_SESSION = 'account/session/app'
+
 /**
  * @param {'page'|'app'} target
  * @param {string} out this folder is emptied first
@@ -19,7 +22,7 @@ export const APP_ONLY = ['account/join', 'account/devices', 'account/web', 'acco
  */
 export function build(target, out, src = join(root, 'src')) {
   const other = target === 'page' ? 'app' : 'page'
-  const without = [`app/start-${other}.js`, 'fake/testing.js', ...(target === 'page' ? ['app/cards-app.js', ...APP_ONLY] : [])]
+  const without = [`app/start-${other}.js`, 'fake/testing.js', ...(target === 'page' ? ['app/cards-app.js', APP_SESSION, ...APP_ONLY] : [])]
   rmSync(out, { recursive: true, force: true })
   cpSync(src, out, {
     recursive: true,
