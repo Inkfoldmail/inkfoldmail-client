@@ -31,4 +31,6 @@ test('every card gets the port, and a refusal that no card shows stays with the 
   onRefused(({ type }) => type === 'signedOut')
   assert.equal(refused({ type: 'signedOut' }), true)
   assert.equal(refused({ type: 'limit' }), false)
+  assert.throws(() => onRefused(() => true), /onRefused is taken/)
+  assert.equal(refused({ type: 'limit' }), false)
 })

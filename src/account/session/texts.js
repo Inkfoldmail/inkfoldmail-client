@@ -1,8 +1,9 @@
 // What the screens of signing in and out say about a refusal. Only what the port reports: never a guess at the reason.
 const count = (n, unit) => `${n} ${unit}${n === 1 ? '' : 's'}`
 
-/** The wait that the server asked for, to the second: "2 minutes 5 seconds". */
+/** The wait that the server asked for, to the second: "2 minutes 5 seconds". Empty for what is no whole number of seconds up to a day. */
 export function wait(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 0 || seconds > 86_400) return ''
   const minutes = Math.floor(seconds / 60), rest = seconds % 60
   return [minutes > 0 && count(minutes, 'minute'), (rest > 0 || !minutes) && count(rest, 'second')].filter(Boolean).join(' ')
 }
@@ -11,7 +12,7 @@ export function wait(seconds) {
 export function reason({ type, retryAfter }) {
   switch (type) {
     case 'wrongPassword': return 'Wrong password. Try again.'
-    case 'rateLimit': return retryAfter === undefined ? 'Too many attempts. Try again later.' : `Too many attempts. Try again in ${wait(retryAfter)}.`
+    case 'rateLimit': return `Too many attempts. Try again ${wait(retryAfter) ? 'in ' + wait(retryAfter) : 'later'}.`
     case 'notKnown': return 'The server did not answer. Try again.'
     case 'serverUnavailable': return 'The server is not available right now. Try again later.'
     case 'loginFailed': case 'passwordLoginNeeded': return 'The sign-in did not finish. Type your password again.'

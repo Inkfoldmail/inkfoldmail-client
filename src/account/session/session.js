@@ -52,13 +52,14 @@ onRefused((error, opening) => {
   return true
 })
 
-/** Loads the mailbox and shows it, or the reason why not. */
+/** Loads the mailbox and shows it, or the reason why not. It closes the page that asked for it, not one that came meanwhile. */
 export async function enter() {
+  const asked = document.querySelector('.gate')
   try { await loadNavigation(port) } catch (e) {
     if (refused(e, true)) return
     toast('Your folders could not be loaded')
   }
-  if (dialogOpen() === 'gate') close()
+  if (asked?.isConnected) close()
 }
 
 /** Says something in a form, above its last row. It goes when the form says the next thing. */

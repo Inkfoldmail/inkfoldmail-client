@@ -356,7 +356,7 @@ def with_fake(page, address, name, offline):
     for old, new in changes:
         assert text.count(old) == 1, old
         text = text.replace(old, new)
-    text += "\nconst watched = port => new Proxy(port, { get: (_, k) => typeof port[k] !== 'function' ? port[k] : a => { calls.push(k); return port[k](a) } })\n"
+    text += "\nconst watched = port => new Proxy(port, { get: (_, k) => typeof port[k] !== 'function' ? port[k] : a => { calls.push(k); return window.hold ? hold.then(() => port[k](a)) : port[k](a) } })\n"
     # A frozen target would forbid the proxy to answer with another function.
     text = text.replace('new Proxy(port,', 'new Proxy({ ...port },')
     page.add_init_script("window.calls=[];window.dropped=[];for(const f of ['removeItem','clear'])Storage.prototype[f]=()=>dropped.push(f);indexedDB.deleteDatabase=()=>dropped.push('deleteDatabase')")
@@ -556,9 +556,24 @@ def session(browser, app_origin, page_origin, errors):
     gate(page, 'No connection')
     page.wait_for_timeout(300)
     assert count(page, 'sessionGet') == 1, 'it was tried again by itself'
-    page.evaluate('fake.offline(false)')
+    # A page that comes while the mailbox loads is not closed by the end of that load.
+    page.evaluate("fake.offline(false);window.hold=new Promise(go=>{window.letGo=go});0")  # the 0: a promise as the last value would be waited for
+    page.keyboard.press('Enter')
+    page.evaluate("import('/app/registry.js').then(({refused})=>refused({type:'accountSuspended'}))")
+    page.evaluate('letGo();delete window.hold')
+    until(page, "document.querySelectorAll('#app .label').length===4")
+    page.wait_for_timeout(200)
+    gate(page, 'Account suspended')
     page.keyboard.press('Enter')
     until(page, OPEN)
+    # A card that throws while it forgets: the others forget all the same, the page of signing in comes, and the error is reported.
+    page.evaluate("import('/app/state.js').then(({onForget})=>{window.told=[];onForget(()=>{throw new Error('a broken card')});onForget(()=>told.push(2));onForget(()=>told.push(3))})")
+    leave(page)
+    gate(page, 'Welcome back')
+    assert page.evaluate('told') == [2, 3] and page.evaluate(MEMBER) == 0
+    reported = [e for e in errors if 'a broken card' in e]
+    assert len(reported) == 1, reported
+    errors.remove(reported[0])
     page.close()
 
     # The page: signing out works, and there is no field for a password and no new password.

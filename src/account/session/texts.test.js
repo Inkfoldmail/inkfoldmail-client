@@ -9,7 +9,7 @@ test('a wait is shown as the server gave it, to the second', () => {
   assert.equal(wait(40), '40 seconds')
   assert.equal(wait(0), '0 seconds')
   assert.equal(reason({ type: 'rateLimit', retryAfter: 137 }), 'Too many attempts. Try again in 2 minutes 17 seconds.')
-  assert.equal(reason({ type: 'rateLimit' }), 'Too many attempts. Try again later.')
+  for (const retryAfter of [undefined, null, NaN, Infinity, -1, 1.5, '137', 86_401]) assert.equal(reason({ type: 'rateLimit', retryAfter }), 'Too many attempts. Try again later.', String(retryAfter))
 })
 
 test('a wrong password says nothing about the account', () => {
