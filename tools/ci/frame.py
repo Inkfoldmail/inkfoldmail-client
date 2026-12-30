@@ -512,6 +512,12 @@ def letters(browser, origin, proto, pictures, errors):
     page.wait_for_selector('[data-do="download:1"]')
     with page.expect_download() as saved: page.click('[data-do="download:1"]')
     assert saved.value.suggested_filename == 'page.html' and len(page.context.pages) == 1
+    # The conversation, once a device has opened both letters.
+    for body in ('The first letter', 'The second letter'): show({'text': body, 'threadId': 'A' * 43})
+    page.wait_for_selector('.reader .thread:has-text("2 letters")')
+    page.click('.reader .thread summary')
+    page.click('.reader .threadRow')
+    page.wait_for_selector('.reader .copy:has-text("The first letter")')
     # A lost connection is not a failed check, and "Try again" opens the letter.
     kyoto = page.evaluate(BY_SUBJECT, 'A weekend in Kyoto')
     page.evaluate("window.fake.offline(true)")
@@ -595,7 +601,7 @@ def letters(browser, origin, proto, pictures, errors):
                     regions += 1
             for page in pages: page.context.close()
     assert regions == 48, f'{regions} regions of letters were compared, not 48'
-    print(f'letters: every state of the check, files, photo, focus; {regions} regions are equal to the prototype')
+    print(f'letters: every state of the check, files, photo, focus; {regions} regions compared with the prototype')
 
 
 if shots: shots.mkdir(parents=True, exist_ok=True)
