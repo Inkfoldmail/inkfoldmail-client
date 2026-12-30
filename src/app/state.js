@@ -11,6 +11,10 @@ export let state = Object.freeze({
   /** The id of the open letter, or `null`. The action `read` sets it. */
   letter: null,
   day: '',
+  /** What a list shows of its letters: all (an empty text), `unread` or `starred`. */
+  only: '',
+  /** The ids of the letters in the list, in its order. */
+  list: Object.freeze([]),
   /** On a narrow window: whether the letter or the person is open instead of the list. */
   detail: false,
   foldersOpen: false,

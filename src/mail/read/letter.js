@@ -1,11 +1,10 @@
 // Draws one letter, as the prototype's `reader` and `mailSecurity` do. What may be shown at which stage of the check is decided here
 // (`ui-endpoints.md` 10.7): before the check, and after one that proves nothing, every field is only a claim, and nothing acts on it.
 import { html, letterFrame, link } from '../../ui/html.js'
-import { avatar, btn, callout, colors, ic, illustration, option, tool } from '../../ui/parts.js'
+import { avatar, btn, callout, colors, ic, illustration, option, tool, visible } from '../../ui/parts.js'
 
-/** Signs that nobody sees, or that turn the direction of writing, can make a program look like a picture, and one address like another. */
-const visible = text => text.replace(/[\p{Cf}\p{Cc}]/gu, c => /\s/.test(c) ? ' ' : '').replace(/\s+/g, ' ').trim()
-export const fileName = name => visible(name) || 'attachment'
+/** On one line: many spaces would push the end out of sight, and the end says what the file is. */
+export const fileName = name => visible(name).replace(/\s+/g, ' ').trim() || 'attachment'
 /** For a narrow place: the end stays, because it says what the file is. */
 export const shortName = name => fileName(name).replace(/^(.{20}).{2,}(.{11})$/u, '$1…$2')
 /** What is saved: under a readable name, and never with the type that the sender claims. */
@@ -16,7 +15,7 @@ const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/a
 export const picturesOf = letter => letter.check === 'checked' ? (letter.attachments ?? []).filter(a => PICTURES.includes(a.type)) : []
 
 const FAILED = 'This letter failed its check'
-const who = person => person ? visible(person.name) || visible(person.address) : '(No sender)'
+const who = person => person ? visible(person.name || person.address) || 'Unknown sender' : 'Unknown sender'
 const outside = html`target="_blank" rel="noopener noreferrer"`
 
 const MARKS = [
@@ -46,7 +45,7 @@ function linkList(links) {
   if (!links.length) return ''
   // The whole address is shown, on as many lines as it needs: a letter can write one address and mean another.
   return html`<details class="thread"><summary>${ic('link', 18)} Links in this letter · ${links.length} ${ic('chevron-down', 16)}</summary>${links.map(({ text, to }) =>
-    html`<a class="threadRow" href="${to}" ${outside}>${ic('external-link', 18)}<span>${text}<small data-style="white-space:normal;overflow-wrap:anywhere">${String(to)}</small></span></a>`)}</details>`
+    html`<a class="threadRow" href="${to}" ${outside}>${ic('external-link', 18)}<span>${visible(text)}<small data-style="white-space:normal;overflow-wrap:anywhere">${String(to)}</small></span></a>`)}</details>`
 }
 
 function body(letter, pictures) {
@@ -70,7 +69,7 @@ function thread(related, me) {
   if (!related.length) return ''
   return html`<details class="thread"><summary>${ic('messages-square', 18)} In this conversation · ${related.length + 1} letters ${ic('chevron-down', 16)}</summary>${related.map(l => {
     const checked = l.check === 'checked', out = l.from?.address === me.address
-    return btn('read:' + l.id, [avatar(portrait(l), 32), html`<span>${l.check === 'failed' ? FAILED : [out && checked ? 'You' : who(l.from), !checked && ' · Not checked yet']}<small>${l.snippet}</small></span>`], 'threadRow')
+    return btn('read:' + l.id, [avatar(portrait(l), 32), html`<span>${l.check === 'failed' ? FAILED : [out && checked ? 'You' : who(l.from), !checked && ' · Not checked yet']}<small>${visible(l.snippet)}</small></span>`], 'threadRow')
   })}</details>`
 }
 
@@ -133,7 +132,7 @@ export function drawLetter({ letter, opened, trouble, pictures, related, list, m
   const labels = mailboxes.filter(box => box.role === null)
   const [state, kind] = trust(letter)
   return html`<section class="reader pane"><div class="utilities">${back(narrow)}${tool('move:' + (away ? 'Inbox' : 'Archive'), away ? 'inbox' : 'archive', away ? 'Move to inbox' : 'Archive')}${!role('trash') && tool('move:Trash', 'trash-2', 'Move to trash')}${tool('unread', seen ? 'mail' : 'mail-open', seen ? 'Mark unread' : 'Mark as read')}${!mobile && !role('sent') && !role('trash') && tool('snooze', 'clock-3', 'Snooze')}${tool('more', 'ellipsis', 'More actions')}${!mobile && checked && html`<span class="divider"></span>`}${checked && btn('ai', [ic('sparkles', 17), 'Ask Ori'], 'ask')}${!mobile && pager(id, list)}</div>
-<div class="scroll letter"><article><div class="headline"><h1>${failed ? FAILED : letter.subject || '(No subject)'}</h1>${labels.map((l, i) => letter.mailboxIds[l.id] && html`<span class="tag" data-style="--color:${colors[i % 5]}">${l.name}</span>`)}${tool('star:' + id, 'star', star ? 'Remove star' : 'Star message', star ? 'gold' : '')}</div>
+<div class="scroll letter"><article><div class="headline"><h1>${failed ? FAILED : visible(letter.subject) || '(No subject)'}</h1>${labels.map((l, i) => letter.mailboxIds[l.id] && html`<span class="tag" data-style="--color:${colors[i % 5]}">${visible(l.name)}</span>`)}${tool('star:' + id, 'star', star ? 'Remove star' : 'Star message', star ? 'gold' : '')}</div>
 ${!failed && sender(letter, me)}
 <div class="deliveryMeta" ${failed && html`data-style="margin-top:23px"`}><div class="letterMeta">${ic('mail', 14)}${me.address}${btn('mailTrust', [pill(state, kind), ic('chevron-right', 13)], 'trust', 'View message security')}</div>${letter.cc?.length > 0 && html`<small>Cc ${letter.cc.map(who).join(', ')}</small>`}</div><div class="copy">${failed ? callout(FAILED, 'Its text is not shown, because somebody may have changed it. The letter stays here until you move it.', 'kura')
     : trouble ? [callout('This letter could not be opened', trouble, 'kura'), btn('read:' + id, 'Try again', 'secondary')]

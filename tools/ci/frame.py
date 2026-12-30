@@ -88,6 +88,7 @@ def load(browser, origin, name, errors):
     files = sorted(p.name for p in (root / 'dist' / name / 'style/assets').iterdir() if p.suffix in ('.webp', '.png', '.svg', '.mp4'))
     bad = page.evaluate(LOAD, files)
     assert not bad, f'{name}: not loaded: {bad}'
+    act(page, CLIENT, 'folder:Snoozed')  # the second film is beside an empty list
     until(page, "[...document.querySelectorAll('video')].length===2&&[...document.querySelectorAll('video')].every(v=>v.currentTime>0&&!v.paused)")
     # Ori has styles inside its own file. It moves, so the policy lets them work.
     first = page.locator('.brand img').screenshot()
@@ -116,6 +117,7 @@ def keyboard(browser, origin, errors):
         page.set_viewport_size({'width': width, 'height': height})
         page.goto(origin)
         ready(page)
+        if width > 360: page.wait_for_selector('.reader .replies')  # the letter that the list opens (C06)
         want = page.evaluate(controls + '.length')
         seen = []
         for _ in range(want):
@@ -348,6 +350,182 @@ def compare(browser, client, proto, errors):
     print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
 
+# --- C05: the lists of letters
+
+# Name, the commands for the client and for the prototype where they differ, and the region. A command is what a button's `data-do` has.
+LISTS = [
+    ('inbox', [], [], '.inbox'), ('unread', ['filter:unread'], None, '.inbox'), ('starred only', ['filter:starred'], None, '.inbox'),
+    ('nothing starred', ['folder:Sent', 'filter:starred'], None, '.inbox'),
+    *[(folder, ['folder:' + folder], None, '.inbox') for folder in ('Starred', 'Sent', 'Archive', 'Trash', 'Spam', 'Snoozed', 'Scheduled', 'Drafts')],
+    ('Travel', ['folder:m9'], ['folder:L2'], '.inbox'), ('Keepsakes', ['folder:mA'], ['folder:L3'], '.inbox'),
+    ('bulk', ['beginBatch', 'toggle:eE', 'toggle:eC'], ['beginBatch', 'toggle:0', 'toggle:2'], '.inbox'),
+    ('all', ['beginBatch', 'all'], None, '.inbox'),
+    ('after a batch', ['beginBatch', 'toggle:eE', 'toggle:eC', 'batch:Archive'], ['beginBatch', 'toggle:0', 'toggle:2', 'batch:Archive'], '.inbox'),
+    ('the notice', ['beginBatch', 'toggle:eE', 'toggle:eC', 'batch:Archive'], ['beginBatch', 'toggle:0', 'toggle:2', 'batch:Archive'], '#notice'),
+    ('star', ['star:eE', 'star:eD'], ['star:0', 'star:1'], '.inbox'), ('move', ['move:Trash'], None, '.inbox'),
+    ('add-label', ['addLabel'], None, '.dialog'), ('actions', ['more'], None, '.dialog'), ('tools', ['filters'], None, '.dialog'),
+]
+LIST_WINDOWS = [('web', 1440, 920), ('web', 1000, 800), ('web', 360, 780), ('ios', 390, 844)]
+
+
+def act(page, script, arg=None):
+    """Runs a script of the page that gives a promise, and waits for its end. Playwright's own waiting broke off now and then
+    ("Promise was collected", which it reports as a navigation), so the page keeps the promise and is asked."""
+    page.evaluate("()=>{window.step=''}")
+    page.evaluate(f"arg=>{{({script})(arg).then(()=>{{window.step='done'}},e=>{{window.step=String(e)}})}}", arg)
+    until(page, "window.step!==''")
+    assert page.evaluate('window.step') == 'done', page.evaluate('window.step')
+
+
+CLIENT = "cmd=>import('/app/main.js').then(m=>m.action(cmd))"
+# Two texts of the prototype speak of its demonstration; they are in the list of changed texts in section b of the plan.
+WITHOUT_DEMO = """()=>{
+ const check=document.querySelector('.mailhead [data-do=receive]');if(check)check.ariaLabel='Check mail'
+ for(const e of document.querySelectorAll('.option[data-do=receive]'))e.lastChild.textContent='Check mail'
+}"""
+
+
+def lists(browser, client, proto, errors):
+    regions, pictures = 0, browser.new_page()
+    for dark in (False, True):
+        for platform, width, height in LIST_WINDOWS:
+            pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce', timezone_id='UTC') for _ in range(2)]
+            ours, theirs = pages
+            watch(ours, client, errors)
+            for page in pages: page.clock.set_fixed_time('2026-04-08T12:00:00Z')
+            for name, mine, other, region in LISTS:
+                for page, origin in ((ours, client), (theirs, proto + 'index.html')):
+                    page.goto(origin + f'?platform={platform}&view=mail' + ('&theme=dark' if dark else ''))
+                    ready(page)
+                    # A notice goes away by itself after four seconds. Here it stays until it is taken out of the picture below.
+                    page.evaluate("()=>{const real=setTimeout;window.setTimeout=(run,ms,...more)=>ms>=4000?0:real(run,ms,...more)}")
+                ours.wait_for_selector('.mails .row')
+                # The draft is C07's. On a narrow window the client opens no letter by itself, and these two act on the open one.
+                theirs.evaluate("mail=mail.filter(m=>m.box!=='Drafts');render()")
+                if ours.evaluate("document.body.classList.contains('mobile')") and name in ('actions', 'move'):
+                    act(ours, "()=>import('/app/state.js').then(s=>s.change({letter:'eE'}))")
+                for step in mine:
+                    act(ours, CLIENT, step)
+                    until(ours, "document.querySelector('.mails').ariaBusy!=='true'")
+                for step in mine if other is None else other: theirs.evaluate('cmd=>action(cmd)', step)
+                theirs.evaluate(WITHOUT_DEMO)
+                if name in ('after a batch', 'move', 'the notice'): ours.wait_for_selector('#notice div')
+                for page in pages:
+                    if region != '#notice': page.evaluate("document.querySelector('#notice').replaceChildren()")
+                    page.mouse.move(0, 0)
+                    page.evaluate('document.activeElement.blur()')
+                if shots: ours.screenshot(path=shots / f'list-{platform}-{width}-{"dark" if dark else "light"}-{name}.png')
+                # The letter is C06's, and it shows through at the corners of a dialog and of the notice.
+                if region != '.inbox':
+                    for page in pages: page.evaluate("document.querySelector('.panes').style.visibility='hidden'")
+                wait_for_pictures(*pages)
+                look = f'{platform} {width} {"dark" if dark else "light"} {name}'
+                same_region(pictures, *pages, region, look, errors)
+                assert ours.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'{look}: scrolls sideways'
+                regions += 1
+            for page in pages: page.close()
+    want = 2 * len(LIST_WINDOWS) * 23
+    assert regions == want, f'{regions} lists were compared, not {want}'
+    print(f'lists: {regions} regions compared with the prototype, with the same limits')
+
+
+# Another device of the same member, and the connection: the check plays them on a pretend server of its own.
+OWN_SERVER = """()=>Promise.all([import('/fake/fake.js'),import('/app/registry.js'),import('/app/main.js')]).then(async([{createFake},{startAll},{loadNavigation}])=>{
+ window.server=createFake();window.phone=server.device('2'.repeat(32));startAll(server.port);await loadNavigation(server.port)
+})"""
+
+
+def letters(browser, origin, errors):
+    page = browser.new_page(viewport={'width': 1440, 'height': 920}, timezone_id='UTC')
+    watch(page, origin, errors)
+    key = page.keyboard.press
+    rows = "document.querySelectorAll('.mails .row').length"
+
+    def opened():
+        page.goto(origin)
+        ready(page)
+        act(page, OWN_SERVER)
+        until(page, rows + '===11')
+
+    def focus(want, what):
+        until(page, f"{ACTIVE}==={want!r}", 5)
+        page.wait_for_timeout(100)  # an answer of the server draws again
+        got = page.evaluate(ACTIVE)
+        assert got == want, f'{what}: the focus is on {got}, not on {want}'
+    opened()
+    page.focus('[data-do="star:eE"]')
+    key('Enter')
+    page.wait_for_selector('[data-do="star:eE"].gold')
+    focus('star:eE', 'after a star')
+    # Choosing many by keyboard, moving them and taking it back.
+    page.focus('[data-do=beginBatch]')
+    key('Enter')
+    page.wait_for_selector('.batch')
+    page.focus('[data-do="toggle:eE"]')
+    key('Space')
+    focus('toggle:eE', 'after choosing')
+    assert page.get_attribute('[data-do="toggle:eE"]', 'aria-pressed') == 'true'
+    page.focus('[data-do="batch:Trash"]')
+    key('Enter')
+    until(page, rows + '===10')
+    assert page.evaluate("document.activeElement!==document.body"), 'the focus is lost after a batch'
+    page.click('#notice [data-do=undo]')
+    until(page, rows + '===11')
+    # Another device.
+    page.focus('#search')
+    page.evaluate("phone.encryptedEmailSet({update:{eD:{'mailboxIds/m1':null,'mailboxIds/m5':true}}})")
+    until(page, rows + '===10')
+    focus('search', 'news while the member is in the search field')
+    page.evaluate("window.field=document.activeElement")
+    page.keyboard.type(' ')
+    page.wait_for_timeout(100)
+    assert page.evaluate(rows) == 10 and page.inner_text('.mailhead h1') == 'Inbox', 'a search of white space'
+    key('Backspace')
+    page.keyboard.type('kyoto')
+    page.evaluate("server.deliver({from:{name:'Mia',address:'mia@example.org'},subject:'About Kyoto',text:'Hi'})")
+    until(page, rows + '===3')
+    assert page.evaluate("document.activeElement===field&&field.value==='kyoto'"), 'news took the search field away'
+    key('Escape')
+    # A new label, with news while its dialog is open.
+    page.focus('[data-do=addLabel]')
+    key('Enter')
+    page.wait_for_selector('#labelForm')
+    page.keyboard.type('Bills')
+    page.evaluate("server.deliver({from:{name:'Mia',address:'mia@example.org'},subject:'Tea',text:'Hi'})")
+    until(page, rows + '===12')
+    assert page.input_value('#labelForm input') == 'Bills'
+    key('Enter')
+    until(page, "[...document.querySelectorAll('aside .label')].some(e=>e.innerText==='Bills')")
+    assert page.query_selector('.dialog') is None
+    focus('addLabel', 'after a new label')
+    # A refused change is put back and said.
+    page.evaluate("server.refuse('encryptedEmailSet','rateLimit',{retryAfter:5})")
+    page.click('[data-do="star:eC"]')
+    page.wait_for_selector('#notice div')
+    assert page.query_selector('[data-do="star:eC"].gold') is None
+    # No connection: the letters stay; a list that was never loaded says why it is empty; then all comes back.
+    page.evaluate('server.offline(true)')
+    page.wait_for_selector('.mails .queueNote')
+    assert page.evaluate(rows) == 12
+    for width, height, name in ((1440, 920, '1440'), (360, 780, '360')):
+        page.set_viewport_size({'width': width, 'height': height})
+        page.wait_for_selector('.mails .queueNote')
+        until(page, 'document.documentElement.scrollWidth<=innerWidth', 5)  # the window draws again for its new size
+        if shots: page.screenshot(path=shots / f'list-offline-{name}.png')
+        act(page, CLIENT, 'folder:Archive')
+        page.wait_for_selector('.mails .empty [data-do=check]')
+        if shots: page.screenshot(path=shots / f'list-offline-empty-{name}.png')
+        act(page, CLIENT, 'folder:Inbox')
+    page.set_viewport_size({'width': 1440, 'height': 920})
+    page.evaluate('server.offline(false)')
+    page.click('[data-do=check]')
+    until(page, "document.querySelector('.queueNote')===null")
+    page.close()
+    print('letters: star, batch, undo, label, another device, a refusal and no connection work, and the focus stays')
+
+
+# --- C06: reading a letter
+
 # The client as `start-app.js` starts it, but the test holds the fake server and the first letter has its photo.
 START = """import './cards.js'
 import {start} from './main.js'
@@ -533,7 +711,7 @@ def styles_need(pw, folder):
         server.shutdown()
 
 
-def letters(browser, origin, proto, pictures, errors):
+def reader(browser, origin, proto, pictures, errors):
     """The states of a letter, its files and the keyboard; and the letter beside the prototype's."""
     page = client(browser, origin)
     watch(page, origin, errors)
@@ -564,12 +742,20 @@ def letters(browser, origin, proto, pictures, errors):
     show({'text': 'A file', 'attachments': [{**file[0], 'name': 'pa\u202ege.html'}]})
     page.wait_for_selector('[data-do="download:1"]')
     with page.expect_download() as saved: page.click('[data-do="download:1"]')
-    assert saved.value.suggested_filename == 'page.html' and len(page.context.pages) == 1
+    assert saved.value.suggested_filename in ('pa\ufffdge.html', 'pa_ge.html') and len(page.context.pages) == 1
     assert page.evaluate('window.types') == ['application/octet-stream'], page.evaluate('window.types')
     # The conversation, once a device has opened both letters.
     for body in ('The first letter', 'The second letter'): show({'text': body, 'threadId': 'A' * 43})
     page.wait_for_selector('.reader .thread:has-text("2 letters")')
     page.click('.reader .thread summary')
+    # News draw the window again. The letter stays as the member had it.
+    page.set_viewport_size({'width': 1280, 'height': 420})
+    page.evaluate("()=>{const e=document.querySelector('.reader .scroll');e.scrollTop=60;window.old=e}")
+    assert page.evaluate('old.scrollTop') == 60
+    page.evaluate(DELIVER, {'subject': 'News while reading'})
+    page.wait_for_selector('.mails :text("News while reading")')
+    assert page.evaluate("!old.isConnected&&document.querySelector('.reader .scroll').scrollTop===60&&document.querySelector('.reader .thread').open"), 'news move the letter'
+    page.set_viewport_size({'width': 1280, 'height': 800})
     page.click('.reader .threadRow')
     page.wait_for_selector('.reader .copy:has-text("The first letter")')
     # A lost connection is not a failed check, and "Try again" opens the letter.
@@ -636,9 +822,9 @@ def letters(browser, origin, proto, pictures, errors):
                 ours.wait_for_timeout(300)
                 # What differs on purpose: see docs/status/C06.md.
                 theirs.evaluate("""()=>{const $=s=>document.querySelector(s)
-                  $('.pager')?.remove();$('.trust .protocol').textContent='Checked';$('.letterMeta').childNodes[1].textContent='jamie.rivera@example.com'
-                  $('.reader time').innerHTML='<span>Apr 8, </span>'+$('.reader time').lastChild.textContent
-                  document.querySelectorAll('.reader [data-do^="read:"]').forEach(e=>e.remove())
+                  $('.trust .protocol').textContent='Checked';$('.letterMeta').childNodes[1].textContent='jamie.rivera@example.com'
+                  $('.sender time').innerHTML='<span>Apr 8, </span>'+$('.sender time').lastChild.textContent
+                  document.querySelectorAll('.reader .scroll [data-do^="read:"]').forEach(e=>e.remove())
                   const k=$('.kyoto');if(k){k.ariaLabel=k.title='Enlarge kyoto.webp'}}""")
                 for page in pages:
                     page.mouse.move(0, 0)
@@ -663,7 +849,7 @@ def letters(browser, origin, proto, pictures, errors):
                     regions += 1
             for page in pages: page.context.close()
     assert regions == 48, f'{regions} regions of letters were compared, not 48'
-    print(f'letters: every state of the check, files, photo, focus; {regions} regions compared with the prototype')
+    print(f'reader: every state of the check, files, photo, focus; {regions} regions compared with the prototype')
 
 
 # C08, signing in and out. The built app and page run as they are; only their fake is within reach here, and each call is written down.
@@ -688,6 +874,14 @@ MEMBER = "document.querySelectorAll('#app .label').length+(document.querySelecto
 OPEN = "!document.querySelector('.gate')&&document.querySelectorAll('#app .label').length===4"
 
 
+def quiet(page):
+    """Waits until no card asks the server any more: the lists (C05) load after the window has opened."""
+    before = None
+    while before != (now := page.evaluate('calls.length')):
+        before = now
+        page.wait_for_timeout(300)
+
+
 def session(browser, app_origin, page_origin, errors):
     said = []
 
@@ -699,6 +893,8 @@ def session(browser, app_origin, page_origin, errors):
         page.clock.install()
         with_fake(page, origin + ('?theme=dark' if dark else ''), name, offline)
         if not offline: ready(page)
+        # News (C05) tell of the end of a session before the notice does, so this check has a server without them; `session_news` has them.
+        page.evaluate("fake.capability('news',false)")
         return page
 
     def gate(page, title):
@@ -793,6 +989,7 @@ def session(browser, app_origin, page_origin, errors):
         page.keyboard.press('Enter')
     page.click('[data-do=profile]')
     page.click('.dialog [data-do=newPassword]')
+    quiet(page)
     before = page.evaluate('calls.length')
     change('sample password', 'new-secret-22', 'new-secret-23')
     alert(page, 'The two new passwords are not the same.', '.dialog')
@@ -827,6 +1024,7 @@ def session(browser, app_origin, page_origin, errors):
     until(page, OPEN)
 
     # Suspended: the window is covered, and "Try again" opens it once the server says so.
+    quiet(page)
     page.evaluate('fake.suspend(true)')
     leave(page)
     gate(page, 'Account suspended')
@@ -845,6 +1043,7 @@ def session(browser, app_origin, page_origin, errors):
     assert page.evaluate(OPEN)
 
     # Removed: no call follows, so no key, token or stored thing is deleted, and nothing of the member stays in the window.
+    quiet(page)
     page.evaluate('fake.revoke()')
     asked = page.evaluate("async()=>{const {refused}=await import('/app/registry.js');calls.length=0;try{await fake.port.sessionGet()}catch(e){return [e.type,refused(e),refused(e)]}}")
     assert asked == ['deviceRevoked', True, True], asked
@@ -924,6 +1123,46 @@ def session(browser, app_origin, page_origin, errors):
     print('session: sign in, sign out, new password, removed, suspended and no connection work, and no password is left behind')
 
 
+def session_news(browser, origin, errors):
+    """With news the window learns by itself that the session has ended and that the device was removed. "Check mail" finds a suspension,
+    and the letters come again after it."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 800}, reduced_motion='reduce')
+    watch(page, origin, errors)
+    with_fake(page, origin, 'app', False)
+    ready(page)
+    rows = "document.querySelectorAll('.mails .row').length===11"
+
+    def gate(title):
+        until(page, f"document.querySelector('.gate h1')?.textContent==={title!r}")
+
+    def opened():
+        until(page, OPEN)
+        until(page, rows)
+        quiet(page)
+    opened()
+    # The answer to the logout is lost, but it did happen.
+    page.evaluate("fake.loseAnswer('logout',{ran:true})")
+    page.click('[data-do=profile]')
+    page.click('.dialog [data-do=signOut]')
+    gate('Welcome back')
+    assert page.evaluate(MEMBER) == 0
+    page.fill('.gate input', 'sample password')
+    page.keyboard.press('Enter')
+    opened()
+    page.evaluate('fake.suspend(true)')
+    page.click('[data-do=check]')
+    gate('Account suspended')
+    page.evaluate('fake.suspend(false)')
+    page.keyboard.press('Enter')
+    opened()
+    assert page.query_selector('.queueNote') is None, 'the list still says that it could not be loaded'
+    page.evaluate('fake.revoke()')
+    gate('This device was removed')
+    assert page.evaluate(MEMBER) == 0 and page.evaluate('dropped.length') == 0
+    page.close()
+    print('session with news: a logout and a removal show by themselves, and the letters come again after a suspension')
+
+
 def session_look(browser, app_origin, page_origin, proto, errors):
     """The gate with its form, and the workspace dialog, against the prototype's without the rows that ours cannot have.
     The picture beside the form is among the regions of C04."""
@@ -979,10 +1218,13 @@ try:
         flight(browser, page_origin, errors)
         server, proto = serve(root / 'prototype')
         servers.append(server)
+        letters(browser, page_origin, errors)
         session(browser, app_origin, page_origin, errors)
+        session_news(browser, app_origin, errors)
         session_look(browser, app_origin, page_origin, proto, errors)
         compare(browser, page_origin, proto, errors)
-        letters(browser, page_origin, proto, browser.new_page(), errors)
+        lists(browser, page_origin, proto, errors)
+        reader(browser, page_origin, proto, browser.new_page(), errors)
         styles_need(pw, root / 'dist/page')
         hostile(pw, root / 'dist/page')
         browser.close()

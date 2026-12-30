@@ -5,10 +5,14 @@ import { isMobile, quietReader } from '../../app/frame.js'
 import { onAction, onPane, onStart, refused } from '../../app/registry.js'
 import { change, onForget, state } from '../../app/state.js'
 import { LIMITS } from '../../port/port.js'
+import { store } from '../list/screen.js'
 import { drawLetter, drawMissing, drawSecurity, fileName, picturesOf, toSave } from './letter.js'
 
 let port
-/** The open letter: its row or the opened letter, how far it is, and the addresses of its pictures. */
+/**
+ * The open letter: its row or the opened letter, how far it is, the addresses of its pictures, and whether the member opened it (`read`)
+ * or the list did, which does not mark it as read. Its folders and marks are those of the store of the lists.
+ */
 let open = null
 /** The addresses of files that this screen made: a file stays in the memory until its address is given back. */
 const made = new Set()
@@ -26,9 +30,27 @@ function giveBack(...urls) {
 const LATER = 'Check your connection and try again. Nothing was changed.'
 
 function draw() {
-  if (!state.letter || open?.id !== state.letter) return quietReader()
-  const common = { ...open, narrow: isMobile(), mobile: isMobile() }
-  return open.letter ? drawLetter({ ...common, list: state.list ?? [], mailboxes: state.mailboxes, me: state.me }) : drawMissing({ ...common, friend: state.friend })
+  if (!state.letter) return quietReader()
+  if (open?.id !== state.letter) start(state.letter) // the list opens letters, too
+  keepPlace()
+  const common = { ...open, narrow: isMobile(), mobile: isMobile() }, now = store.find(open.id)
+  if (!open.letter) return drawMissing({ ...common, friend: state.friend })
+  const letter = now ? { ...open.letter, keywords: now.keywords, mailboxIds: now.mailboxIds } : open.letter
+  return drawLetter({ ...common, letter, list: state.list, mailboxes: state.mailboxes, me: state.me })
+}
+
+/** News draw the window at any moment. The letter stays where the member was reading, with what was unfolded. */
+function keepPlace() {
+  const mine = open, parts = () => [...document.querySelectorAll('.reader details')], top = document.querySelector('.reader .scroll')?.scrollTop
+  if (mine.drawn && top !== undefined) {
+    const unfolded = parts().map(el => el.open)
+    queueMicrotask(() => {
+      if (open !== mine || !document.querySelector('.reader .scroll')) return
+      parts().forEach((el, i) => { el.open = unfolded[i] ?? false })
+      document.querySelector('.reader .scroll').scrollTop = top
+    })
+  }
+  mine.drawn = true
 }
 
 /** Draws only this pane again, and the focus keeps its place in it. */
@@ -42,19 +64,25 @@ function redraw() {
   if (had || lost) [...document.querySelectorAll('.reader button')].find(el => el.dataset.do === (had || lost))?.focus({ preventScroll: true })
 }
 
-function read(id) {
+function start(id) {
   giveBack(...(open?.pictures ?? []).map(p => String(p.url)))
-  open = { id, letter: null, opened: false, trouble: '', pictures: [], related: [] }
-  change({ letter: id, detail: true })
+  open = { id, letter: null, opened: false, trouble: '', pictures: [], related: [], read: false, drawn: false }
   load(open)
+}
+
+function read(id) {
+  change({ letter: id, detail: true })
+  if (open?.id !== id || open.trouble) start(id)
+  open.read = true
+  markSeen()
 }
 
 async function load(mine) {
   const { id } = mine, still = () => open === mine
   try {
-    const row = (await port.encryptedEmailGet({ ids: [id] })).list[0]
-    if (!row) throw new Error('gone')
+    const row = await store.open(id)
     if (!still()) return
+    if (!row) throw new Error('gone')
     mine.letter = row
     redraw()
     const letter = await port.letterOpen({ id })
@@ -66,20 +94,14 @@ async function load(mine) {
     return redraw()
   }
   redraw()
-  await Promise.all([markSeen(mine), loadPictures(mine), loadThread(mine)].map(work => work.catch(e => refused(e)))) // the letter is there without them
+  markSeen()
+  await Promise.all([loadPictures(mine), loadThread(mine)].map(work => work.catch(e => refused(e)))) // the letter is there without them
   if (still()) redraw()
 }
 
-async function markSeen(mine) {
-  if (mine.letter.keywords.$seen) return
-  const { updated } = await port.encryptedEmailSet({ update: { [mine.id]: { 'keywords/$seen': true } } })
-  if (!Object.hasOwn(updated, mine.id) || open !== mine) return
-  mine.letter = { ...mine.letter, keywords: { ...mine.letter.keywords, $seen: true } }
-  // `main.js` starts the client after the cards are loaded, so it is asked for when it is needed.
-  const { loadNavigation } = await import('../../app/main.js'), focused = document.activeElement?.dataset.do
-  await loadNavigation(port)
-  // It drew the whole window again, so the button with the focus is a new one.
-  if (focused && document.activeElement === document.body) [...document.querySelectorAll('#app button')].find(el => el.dataset.do === focused)?.focus({ preventScroll: true })
+/** Through the store, so that the list and the numbers follow. A letter that did not open stays unread. */
+function markSeen() {
+  if (open.read && open.opened && !(store.find(open.id) ?? open.letter).keywords.$seen) store.mark([open.id], '$seen', true)
 }
 
 async function loadPictures(mine) {
@@ -97,16 +119,6 @@ async function loadThread(mine) {
   if (!ids.length) return
   const hidden = state.mailboxes.filter(box => ['trash', 'junk'].includes(box.role)), { list } = await port.encryptedEmailGet({ ids })
   mine.related = list.filter(l => !hidden.some(box => l.mailboxIds[box.id])).reverse()
-}
-
-/** For a card that changed the open letter (star, folder, label, read): asks for its row again and draws it. */
-export async function refresh() {
-  const mine = open
-  if (!mine?.letter) return
-  const row = (await port.encryptedEmailGet({ ids: [mine.id] })).list[0]
-  if (!row || open !== mine) return
-  mine.letter = { ...mine.letter, keywords: row.keywords, mailboxIds: row.mailboxIds }
-  redraw()
 }
 
 /** Saves a file. It is never opened: in a tab of its own it would have the rights of this page. */

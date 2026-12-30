@@ -92,10 +92,11 @@ test('hostile plain text and names come out as text, and only a web address beco
   assert.deepEqual([...drawn(it, it.letter).matchAll(/<a href="([^"]*)"/g)].map(m => m[1]), ['https://a.example/'])
 })
 
-test('the name of a file cannot turn around, and an SVG is no picture', () => {
-  assert.equal(fileName('invoice\u202egpj.exe'), 'invoicegpj.exe')
-  assert.equal(fileName('\u202e'), 'attachment')
-  assert.equal(fileName('plan.pdf\u200b\u00a0\u00a0\u00a0\n  .exe'), 'plan.pdf .exe')
+test('the name of a file cannot turn around unseen, and an SVG is no picture', () => {
+  assert.equal(fileName('invoice\u202egpj.exe'), 'invoice\ufffdgpj.exe')
+  assert.equal(fileName('\u202e'), '\ufffd')
+  assert.equal(fileName(' \n'), 'attachment')
+  assert.equal(fileName('plan.pdf\u00a0\u00a0\u00a0\n  .exe'), 'plan.pdf .exe')
   assert.equal(shortName('a very long name of a harmless picture.jpg      .exe'), 'a very long name of …re.jpg .exe')
   assert.equal(shortName('Review notes.txt'), 'Review notes.txt')
   assert.deepEqual(picturesOf({ check: 'checked', attachments: [{ type: 'image/svg+xml' }, { type: 'text/html' }] }), [])
@@ -111,7 +112,7 @@ test('the pager counts in the list beside it and goes round', async () => {
 
 test('a file is saved under its readable name and never with the type of the sender', () => {
   const { name, file } = toSave('page\u202elmth.exe', new Uint8Array(3))
-  assert.deepEqual([name, file.type, file.size], ['pagelmth.exe', 'application/octet-stream', 3])
+  assert.deepEqual([name, file.type, file.size], ['page\ufffdlmth.exe', 'application/octet-stream', 3])
 })
 
 test('the links and pictures of an HTML letter are there only when it is checked', async () => {
@@ -133,7 +134,7 @@ test('the links and pictures of an HTML letter are there only when it is checked
 test('the address of the sender always stands beside the name', async () => {
   for (const outcome of ['good', 'cannotCheck', 'notVerified']) {
     const it = await arrived({ outcome, from: { name: 'security@bank.example', address: 'eve@evil\u202e.example' } })
-    for (const [letter, opened] of [[it.row, false], [it.letter, true]]) assert.match(drawn(it, letter, { opened }), /<strong>security@bank\.example<\/strong><small[^>]*>eve@evil\.example<\/small>/)
+    for (const [letter, opened] of [[it.row, false], [it.letter, true]]) assert.match(drawn(it, letter, { opened }), /<strong>security@bank\.example<\/strong><small[^>]*>eve@evil\ufffd\.example<\/small>/)
   }
 })
 
@@ -150,15 +151,22 @@ test('a letter without a sender or a recipient is drawn', async () => {
   const it = await arrived()
   for (const letter of [it.row, it.letter]) {
     const page = drawn(it, { ...letter, from: null, to: null }, { opened: letter === it.letter })
-    assert.match(page, /\(No sender\)/)
+    assert.match(page, /Unknown sender/)
     assert.doesNotMatch(page, /contact:/)
     security({ ...letter, from: null })
   }
-  assert.match(drawn(it, it.letter, { related: [{ ...it.row, from: null, to: null }] }), /\(No sender\)/)
+  assert.match(drawn(it, it.letter, { related: [{ ...it.row, from: null, to: null }] }), /Unknown sender/)
 })
 
 test('a link in plain text shows where it goes, not what looks like it', async () => {
   const it = await arrived({ text: 'https://\u0430pple.example/ and https://shop.example/a\u202eb' }), page = drawn(it, it.letter)
   assert.match(page, />https:\/\/xn--pple-43d\.example\/<\/a>/)
   assert.match(page, />https:\/\/shop\.example\/a%E2%80%AEb<\/a>/)
+})
+
+test('a sign that turns the direction is shown wherever the letter gives a name or a subject', async () => {
+  const turned = 'a\u202eb', it = await arrived({ from: { name: turned, address: turned }, subject: turned, cc: [{ name: turned, address: 'c@example.org' }] })
+  const page = drawn(it, it.letter, { related: [it.letter], mailboxes: [...it.mailboxes, { id: 'mZ', role: null, name: turned }], letter: { ...it.letter, mailboxIds: { mZ: true } } })
+  assert.equal(page.replace(/data-do="[^"]*"/g, '').includes('\u202e'), false)
+  assert.ok(page.split('a\ufffdb').length > 6)
 })
