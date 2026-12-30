@@ -562,6 +562,14 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
         if moving: return
         for page in pages: page.evaluate(AFRESH)
         x, y = (page.locator(region).first.screenshot() for page in pages)
+        if step.startswith('editor'):  # measurement, to be removed: does one window draw itself twice the same?
+            for who, page, first in (('client', ours, x), ('prototype', theirs, y)):
+                seen = []
+                for _ in range(10):
+                    page.evaluate(AFRESH)
+                    again = page.locator(region).first.screenshot()
+                    seen.append(tuple(pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (first, again)])[:2]))
+                print(f'measured {what}: {who} against its own first picture: {seen}')
         far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
         if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
         if far > LIMIT or count > PIXELS:
