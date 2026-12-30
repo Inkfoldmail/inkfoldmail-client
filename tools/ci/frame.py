@@ -264,7 +264,7 @@ def sending(browser, origin, errors):
 
     def play(state, failure=None):
         page.evaluate("async([s,f])=>{const [{id}]=(await submissions()).filter(x=>x.state!=='unknown');fake.settle(id,s,f)}", [state, failure])
-        page.evaluate(ACT, 'askStates')
+        page.evaluate('write.askStates()')  # what the timer does every 5 s
 
     def known(text, again):
         until(page, f"document.querySelector('.queueNote')?.textContent.includes({text!r})")
@@ -330,6 +330,16 @@ def sending(browser, origin, errors):
     notice('Waiting to be sent')
     assert page.evaluate('submissions()') == before and len(before) == 1 and before[0]['state'] == 'held'
     assert page.inner_text('aside [data-do="folder:Drafts"]').strip() == 'Drafts'
+    # A state that changes under the flight.
+    page.click('#notice [data-do=undo]')
+    page.wait_for_selector('.writer')
+    page.click('#composeForm [type=submit]')
+    page.wait_for_selector('.journey')
+    page.evaluate('fake.advance(60)')
+    play('sending')
+    until(page, "document.querySelector('.flightFoot small')?.textContent==='Being sent'&&!document.querySelector('[data-do=undoFlight]')")
+    begin()
+    send()
     # The states.
     known('Waiting to be sent', False)
     shot('waiting')
@@ -343,6 +353,8 @@ def sending(browser, origin, errors):
     page.click('[data-do=skipFlight]')
     page.evaluate('fake.advance(60)')
     play('sending')
+    notice('Being sent')
+    assert page.query_selector('#notice button') is None, 'the notice offers "Undo" for a letter that is being sent'
     known('Being sent. We do not know yet whether it went out.', False)
     assert page.query_selector('[data-do^=undoSend]') is None
     play('unknown')
@@ -352,6 +364,7 @@ def sending(browser, origin, errors):
     page.focus('[data-do^="sendAgain:"]')
     key('Enter')
     page.wait_for_selector('.dialog')
+    page.wait_for_timeout(400)
     assert 'may arrive twice' in page.inner_text('.dialog')
     shot('send-again')
     key('Escape')
@@ -379,7 +392,7 @@ def sending(browser, origin, errors):
     page.evaluate(ACT, 'compose')
     fill()
     page.click('#composeForm [type=submit]')
-    known('It is not known yet whether the server has this letter.', False)
+    known('We do not know yet whether the server has this letter.', False)
     assert page.query_selector('.journey') is None and 'sent' not in page.inner_text('.sel .snippet').lower()
     shot('not-known')
     page.evaluate(ACT, 'askStates')

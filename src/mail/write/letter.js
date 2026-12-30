@@ -54,7 +54,7 @@ export const forwardOf = ({ from, subject, text }, files) =>
 
 /** The words for a state, short for a row and long for the page. `notKnown` is ours: the answer to the hand-over was lost. */
 const STATES = {
-  notKnown: ['Not known yet', 'It is not known yet whether the server has this letter. We keep asking. That cannot send it twice.'],
+  notKnown: ['Not known yet', 'We do not know yet whether the server has this letter. We keep asking.'],
   held: ['Waiting to be sent'],
   queued: ['Waiting to be sent'],
   sending: ['Being sent', 'Being sent. We do not know yet whether it went out.'],
@@ -63,7 +63,7 @@ const STATES = {
   unknown: ['Unknown', 'Nobody can tell whether this letter went out.'],
   keyExpired: ['Not sent', 'Not sent: it waited too long.'],
   refused: ['Not sent', 'Not sent: your mail server refused it.'],
-  undelivered: ['Not everyone got it', 'At least one person did not get this letter. We cannot show yet who it was, so it cannot be sent again from here.'],
+  undelivered: ['Not everyone got it', 'At least one person did not get this letter. We cannot show yet who.'],
 }
 
 export function words({ state, failure }) {

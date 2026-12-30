@@ -25,6 +25,8 @@ let picked = {}
 let names = new Map()
 let limits = LIMITS
 let drawn = 0
+/** The letter whose flight or notice is on the screen: `{ id, notice }`. */
+let told = null
 
 /** Begins with an empty outbox over this port. The check in the browser hands in a fake server of its own. */
 export function open(given, drafts = []) {
@@ -286,7 +288,7 @@ onAction('forward', () => answered(async (letter, mine) => {
 // Sending.
 
 /** What went wrong, if anything did. `true`: it is said, and there is nothing more to do. */
-function told(result) {
+function wrong(result) {
   if (result.error && refused(result.error)) return true
   if (result.trouble) toast(result.trouble)
   else if (result.refused) toast(refusal(result.refused), null, 8000)
@@ -309,7 +311,7 @@ onSubmit('composeForm', async ({ when, soon }, form) => {
   writing.busy = false
   form.inert = false
   put(button, html`${later ? SCHEDULE : SEND}`)
-  if (told(result)) return
+  if (wrong(result)) return
   if (writing.id) outbox.drop(writing.id)
   writing = null
   close()
@@ -322,17 +324,33 @@ function onItsWay({ id }) {
   goTo(planned(row) ? 'Scheduled' : 'Sent', id)
   if (planned(row)) return toast('Scheduled · ' + timings(row.holdUntil))
   if (row.state === 'notKnown') return toast(words(row).long, null, 8000)
+  told = { id }
   const undo = () => undoSend(id), { to, cc, bcc, subject, text } = row.letter
   fly({ name: firstName([...to, ...cc, ...bcc][0]), subject: subject || 'A little note', text, note: words(row).short, dark: state.dark, still: !state.flights }, () => {
     const known = outbox.row(id)
-    if (known) toast(words(known).short, canUndo(known) ? undo : null, 10000)
+    if (!known) return
+    toast(words(known).short, canUndo(known) ? undo : null, 10000)
+    told = { id, notice: $('#notice div') }
   }, canUndo(row) ? undo : undefined)
+}
+
+/** What a flight or a notice says of a letter stays true when its state changes under it. */
+function correct() {
+  const row = outbox.row(told?.id)
+  if (!row) return
+  if (dialogOpen() === 'flight') {
+    put($('.flightFoot small'), html`${words(row).short}`)
+    if (!canUndo(row)) $('[data-do=undoFlight]')?.remove()
+  } else if (told.notice?.isConnected && !canUndo(row)) {
+    told = null
+    toast(words(row).short)
+  }
 }
 
 /** Stops a letter. It comes back as a draft, open in the editor after "Undo". */
 async function undoSend(id, edit = true) {
   const mine = visit, result = await outbox.undo(id)
-  if (mine !== visit || told(result)) return
+  if (mine !== visit || wrong(result)) return
   if (result.draft) {
     goTo('Drafts', result.draft.id)
     if (edit) write({ ...result.draft, heading: 'Edit your letter' })
@@ -348,7 +366,7 @@ onAction('sendNow', async id => {
   if (mine !== visit) return
   if (result.row) return onItsWay(result.row)
   if (result.draft) goTo('Drafts', result.draft.id)
-  if (told(result)) return
+  if (wrong(result)) return
   redraw()
   toast(result.late ? 'It is being sent already.' : 'It is not known whether your letter was stopped. Its state will show it.')
 })
@@ -359,7 +377,7 @@ onAction('sendAgain', id => {
 })
 onAction('sendAgainNow', async id => {
   const mine = visit, result = await outbox.sendAgain(id, { holdUntil: seconds() + UNDO_SECONDS })
-  if (mine !== visit || told(result)) return
+  if (mine !== visit || wrong(result)) return
   if (result.row) return onItsWay(result.row)
   redraw()
   toast(result.changed ? 'Its state has changed. It was not sent again.' : 'The server does not answer. It was not sent again.')
@@ -367,10 +385,11 @@ onAction('sendAgainNow', async id => {
 
 // The states. No signal comes when one changes, so they are asked for at the start and while a screen about sending is open.
 
-async function askStates() {
+export async function askStates() {
   const mine = visit, asked = outbox, { back, error } = await outbox.refresh()
   if (mine !== visit || asked !== outbox || error && refused(error)) return
   if (back.length) toast(`${refusal(back[0].refused)} Your letter is in Drafts.`, null, 8000)
+  correct()
   if (drawn !== outbox.version && !dialogOpen()) redraw()
 }
 onAction('askStates', askStates)
