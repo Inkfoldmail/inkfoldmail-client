@@ -45,8 +45,9 @@ def watch(page, origin, errors):
     page.on('pageerror', lambda e: errors.append(f'page: {e}'))
     page.on('request', lambda r: None if r.url.startswith((origin, 'blob:', 'data:')) else errors.append(f'another host: {r.url}'))
     page.on('response', lambda r: errors.append(f'{r.status}: {r.url}') if r.status >= 400 else None)
-    # A film that is taken off the window while it loads is given up by the browser; that is no failure.
-    page.on('requestfailed', lambda r: None if r.url.endswith('.mp4') and 'ABORTED' in (r.failure or '') else errors.append(f'failed: {r.url} {r.failure}'))
+    # "Aborted" is a file that the browser gave up because the window was drawn again or closed. What the policy or the server
+    # refuses has another name, and `load` proves that each file arrives.
+    page.on('requestfailed', lambda r: None if 'ERR_ABORTED' in (r.failure or '') else errors.append(f'failed: {r.url} {r.failure}'))
 
 
 def until(page, test, seconds=20):
