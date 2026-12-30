@@ -15,6 +15,15 @@ test('the port shows nothing of the core but its functions', () => {
   assert.ok(Object.isFrozen(makePort(core)))
 })
 
+test('a page gets a port without the functions of an app', () => {
+  const core = createFake().port
+  const page = createFake().browser()
+  const without = makePort({ ...core, ...page }, { page: true })
+  assert.equal('recoveryWrap' in without, false)
+  assert.deepEqual(Object.keys(without), Object.keys(page))
+  assert.ok(Object.isFrozen(without))
+})
+
 test('an error carries its name and its details', () => {
   const e = new PortError('limit', { limit: 'maxLinks' })
   assert.ok(e instanceof Error)
