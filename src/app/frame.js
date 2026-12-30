@@ -65,7 +65,7 @@ export function sidebar() {
 }
 
 /** The pane beside a list when nothing is chosen. `unread` when the list shows only what is not read yet. */
-export function quietReader(unread = false) {
+export function quietReader(unread = state.only === 'unread') {
   const { view, query, folder, dark } = state, keepsakes = labels()[3]?.id === folder
   const key = dark ? 'night' : query ? 'summer' : keepsakes ? 'spring' : unread ? 'dusk' : 'autumn'
   const caption = view === 'contacts' ? 'For the people who make your day.' : query ? 'Let’s look a little further.' : keepsakes ? 'For the letters you’ll read again.' : unread ? 'The rest of the day is yours.' : 'A little room to breathe.'
@@ -136,6 +136,23 @@ export function renderSearch() {
   markActive()
   const end = field.querySelector('.tool:not(.advanced):not(.oriFind),kbd')
   swap(end, findEnd())
+}
+
+/**
+ * Draws after news or an answer of the server, which come at any moment: the focus stays on its button, and the search field that
+ * the member types in stays the same field.
+ */
+export function refresh() {
+  const focused = document.activeElement
+  if (focused?.id === 'search') {
+    if ($('.shell > aside')) swap($('.shell > aside'), sidebar())
+    return renderSearch()
+  }
+  render()
+  if (document.activeElement !== document.body) return
+  const { do: action } = focused?.dataset ?? {}
+  const same = action ? [...document.querySelectorAll('#app button,#chooser button')].find(el => el.dataset.do === action) : focused?.matches('.grip') && $('.grip')
+  if (same) same.focus({ preventScroll: true })
 }
 
 // The divider belongs to the pane, so resizing does not move the global navigation.

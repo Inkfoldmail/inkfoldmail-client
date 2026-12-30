@@ -25,6 +25,23 @@ export const onAction = (name, run, { keep = false } = {}) => add(actions, name,
 /** Answers a form by its `id`, with its fields as an object. The dialog stays open until `run` closes it. */
 export const onSubmit = (id, run) => add(forms, id, run)
 
+const starts = []
+
+/** Hands the card the port: `run(port)` is called once, when the client starts. */
+export const onStart = run => { starts.push(run) }
+
+let answer = () => false
+
+/** One card (C08) shows a refusal that ends every screen, as a page over the whole window. */
+export const onRefused = run => { answer = run }
+
+/**
+ * A screen asks this first when a call of the port threw. `true`: the window shows it already (signed out, removed, suspended), so say
+ * nothing more. `opening` only where the whole mailbox did not open: then every refusal is shown.
+ */
+export const refused = (error, opening = false) => answer(error, opening)
+
+export const startCards = port => starts.forEach(run => run(port))
 export const pane = name => panes.get(name)
 export const actionFor = name => actions.get(name)
 export const formFor = id => forms.get(id)

@@ -3,21 +3,21 @@ import { html } from '../ui/html.js'
 import { friends, option, portraits } from '../ui/parts.js'
 import { shiftMonth, today } from '../ui/dates.js'
 import { close, dialogOpen, dismiss, gateDark, holdTab, land, runUndo, show, toast } from '../ui/dialog.js'
-import { createAction, isCompact, isMobile, keepWidth, modules, platformIcon, platforms, render, renderSearch, sidebar, sizeList, switcher, themeButton } from './frame.js'
-import { actionFor, formFor, onAction } from './registry.js'
-import { change, state } from './state.js'
+import { createAction, isCompact, isMobile, keepWidth, modules, platformIcon, platforms, refresh, render, renderSearch, sidebar, sizeList, switcher, themeButton } from './frame.js'
+import { actionFor, formFor, onAction, startCards } from './registry.js'
+import { change, state, visit } from './state.js'
 
 const $ = s => document.querySelector(s)
 
 const openDrawer = () => show('Navigation', html`<div class="actions">${switcher()}${themeButton()}</div>${sidebar()}`, 'drawer')
 
 /** Goes to Mail, Calendar or Contacts. */
-export const go = view => change({ view, query: '', detail: false, folder: view === 'contacts' ? 'all' : 'Inbox' })
+export const go = view => change({ view, query: '', only: '', letter: null, detail: false, folder: view === 'contacts' ? 'all' : 'Inbox' })
 
 onAction('close', () => dismiss(), { keep: true })
 onAction('undo', () => runUndo(), { keep: true })
 onAction('view', go)
-onAction('folder', folder => change({ folder, query: '', detail: false }))
+onAction('folder', folder => change({ folder, query: '', only: '', letter: null, detail: false }))
 onAction('group', folder => change({ folder, detail: false }))
 onAction('folders', () => {
   change({ foldersOpen: !state.foldersOpen })
@@ -25,7 +25,7 @@ onAction('folders', () => {
 })
 onAction('drawer', openDrawer)
 onAction('back', () => change({ detail: false }))
-onAction('clear', () => change({ query: '' }))
+onAction('clear', () => change({ query: '', letter: null }))
 onAction('day', day => change({ day, query: '' }))
 onAction('month', n => change({ day: shiftMonth(state.day, +n), query: '' }))
 onAction('platforms', () => show('Switch platform', html`${Object.entries(platforms).map(([key, name]) => option('os:' + key, platformIcon(key), name, key === state.platform))}`, 'compact'))
@@ -52,8 +52,10 @@ export async function action(command) {
   // Drawing again made new buttons: the one that the member used, or the one that opened its dialog, has the focus again.
   if (document.activeElement === document.body) {
     const buttons = [...document.querySelectorAll('#app button,#chooser button')]
-    const same = buttons.find(el => el.dataset.do === focused) ?? buttons.find(el => el.dataset.do === opener)
-    same?.focus({ preventScroll: true })
+    const button = name => name && buttons.find(el => el.dataset.do === name)
+    // A letter that opened or left takes its button with it: then the way back, the letter that is open now, or the list.
+    const same = button(focused) || button(opener) || (focused && (button('back') || button('read:' + state.letter) || document.querySelector('.mails button')))
+    if (same) same.focus({ preventScroll: true })
   }
 }
 
@@ -69,7 +71,7 @@ function listen() {
   })
   document.addEventListener('input', e => {
     if (e.target.id !== 'search') return
-    change({ query: e.target.value })
+    change({ query: e.target.value, letter: null })
     renderSearch()
   })
   document.addEventListener('keydown', e => {
@@ -115,14 +117,16 @@ function listen() {
 
 /** Asks for the member and the folders, and draws them. A card calls it after it changed a label or read a letter. */
 export async function loadNavigation(port) {
+  const mine = visit
   const [me, { list }] = await Promise.all([port.sessionGet(), port.mailboxGet({ ids: null })])
   const inbox = list.find(box => box.role === 'inbox')
   const unread = inbox && await port.encryptedEmailQuery({ filter: { inMailbox: inbox.id, notKeyword: '$seen' }, limit: 0, calculateTotal: true })
+  if (mine !== visit) return
   change({
     me, mailboxes: list.sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1)),
     counts: { ...state.counts, Inbox: unread?.total ?? 0 },
   })
-  render()
+  refresh()
 }
 
 /**
@@ -141,6 +145,7 @@ export async function start({ port, keep, pictures = {} }) {
   if (Object.hasOwn(platforms, params.get('platform'))) change({ platform: params.get('platform') })
   if (friend && Object.hasOwn(friends, friend)) change({ friend })
   change({ day: today(), dark: params.get('theme') === 'dark' })
+  startCards(port)
   listen()
   render()
   try { await loadNavigation(port) } catch { toast('Your folders could not be loaded') }

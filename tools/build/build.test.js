@@ -119,7 +119,7 @@ test('the page starts with the port of a page, the app with that of an app', asy
   const started = async target => {
     const out = join(tmp, 'started-' + target)
     build(target, out)
-    writeFileSync(join(out, 'app/main.js'), 'export const start = given => { globalThis.given = given }')
+    writeFileSync(join(out, 'app/main.js'), 'export const start = given => { globalThis.given = given }, loadNavigation = () => {}')
     writeFileSync(join(out, 'package.json'), '{"type":"module"}')
     globalThis.localStorage ??= {}
     await import(pathToFileURL(join(out, 'app/start.js')))

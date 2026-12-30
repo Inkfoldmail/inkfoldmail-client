@@ -64,7 +64,9 @@ export function close() {
   kind = ''
   onDismiss = null
   $('#app').inert = $('#chooser').inert = false
-  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true })
+  // The window may have been drawn again below the dialog: then the button that opened it is a new one.
+  const opener = lastFocus?.isConnected ? lastFocus : [...document.querySelectorAll('#app button')].find(el => el.dataset.do === lastFocus?.dataset?.do)
+  opener?.focus({ preventScroll: true })
   lastFocus = null
 }
 
