@@ -46,6 +46,14 @@ def watch(page, origin, errors):
     page.on('requestfailed', lambda r: None if 'ERR_ABORTED' in (r.failure or '') else errors.append(f'failed: {r.url} {r.failure}'))
 
 
+def window(browser, width, height, motion='reduce'):
+    """A window for the comparison. All that could come from the machine is said here."""
+    page = browser.new_page(viewport={'width': width, 'height': height}, device_scale_factor=1, color_scheme='light', reduced_motion=motion,
+                            locale='en-US', timezone_id='UTC')
+    page.clock.set_fixed_time('2026-04-08T12:00:00Z')  # the day on which the prototype always is
+    return page
+
+
 def until(page, test, seconds=20):
     # The page's policy forbids `eval`, so the test is asked for from outside.
     end = time.monotonic() + seconds
@@ -220,6 +228,9 @@ BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.q
 # So a region may have pixels that are off by 1, and at most 24 of them: the 9 that were measured, with a margin.
 # Raise either number only with a new measurement, written here and shown in the pull request.
 LIMIT, PIXELS = 1, 24
+# The same window has to give the same picture, so it is always drawn in the same order (one thread), and each part of it whole.
+# Measured in the workflow: without these two, 14 of 240 pictures of one unchanged header differed from the rest; with them none of 240.
+STEADY = ['--num-raster-threads=1', '--disable-partial-raster']
 DIFFERENCE = """async both=>{
  const [a,b]=await Promise.all(both.map(async data=>{
   const im=new Image();im.src='data:image/png;base64,'+data;await im.decode()
@@ -244,6 +255,40 @@ AFRESH = """async()=>{
 }"""
 
 
+# Before a picture: nobody points at or edits anything, every face that the region writes with is there, and every picture is decoded.
+QUIET = """async sel=>{
+ document.activeElement?.blur()
+ const all=[document.querySelector(sel),...document.querySelector(sel).querySelectorAll('*')]
+ await Promise.all([...new Set(all.map(e=>getComputedStyle(e)).map(s=>`${s.fontStyle} ${s.fontWeight} ${s.fontSize} ${s.fontFamily}`))].map(f=>document.fonts.load(f)))
+ await document.fonts.ready
+ await Promise.all([...document.images].map(i=>i.decode()))
+}"""
+
+
+def still(page, region, what):
+    """Two pictures of a region, each drawn from nothing. Unless they are equal the region moves, and a comparison says nothing."""
+    page.mouse.move(0, 0)
+    act(page, QUIET, region)
+    assert page.evaluate('document.getAnimations().length') == 0, f'{what}: not still, an animation runs'
+    pictures = []
+    for _ in range(2):
+        act(page, AFRESH)
+        pictures.append(page.locator(region).first.screenshot())
+    return pictures
+
+
+def still_sees_motion(browser):
+    """The check of the check: a box that changes its colour with every frame is not still, and the same box at rest is."""
+    page = window(browser, 100, 100)
+    page.set_content('<div id="stage"><p style="width:9px;height:9px;background:red"></p></div>')
+    first, second = still(page, '#stage', 'a box')
+    assert first == second, 'a box at rest counts as moving'
+    page.evaluate("()=>{let n=0;const p=document.querySelector('p'),next=()=>{n++;p.style.background=`rgb(${n%256} ${n>>8} 0)`;requestAnimationFrame(next)};next()}")
+    first, second = still(page, '#stage', 'a box')
+    assert first != second, 'a box that changes counts as still'
+    page.close()
+
+
 def wait_for_pictures(*pages):
     for page in pages: until(page, '[...document.images].every(i=>i.complete)')
 
@@ -256,8 +301,11 @@ def same_region(pictures, ours, theirs, region, what, errors, moving=False):
     first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
     assert a == b, f'{what} differs: {first}'
     if moving: return
-    for page in pages: page.evaluate(AFRESH)
-    x, y = (page.locator(region).first.screenshot() for page in pages)
+    (x, again), (y, once_more) = (still(page, region, what) for page in pages)
+    restless = [who for who, one, two in (('client', x, again), ('prototype', y, once_more)) if one != two]
+    if restless:
+        errors.append(f'{what}: not still in the {" and the ".join(restless)}: two pictures of the same window differ')
+        return
     far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
     if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
     if far > LIMIT or count > PIXELS:
@@ -273,7 +321,7 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
     name = f'{platform} {width} {view} {"dark" if dark else "light"}'
     query = f'?platform={platform}&view={view}' + ('&theme=dark' if dark else '')
     regions = 0
-    ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='no-preference' if moving else 'reduce') for _ in range(2)]
+    ours, theirs = pages = [window(browser, width, height, 'no-preference' if moving else 'reduce') for _ in range(2)]
     watch(ours, client, errors)
 
     def both(region, step=''):
@@ -289,7 +337,6 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
         if shots: ours.screenshot(path=shots / (name.replace(' ', '-') + step + '.png'))
     try:
         for page, origin in ((ours, client), (theirs, proto + 'index.html')):
-            page.clock.set_fixed_time('2026-04-08T12:00:00')  # the day on which the prototype always is
             page.goto(origin + query)
             ready(page)
         # The prototype's one draft is on the device only, so the frame has no number for it before C07.
@@ -387,10 +434,9 @@ def lists(browser, client, proto, errors):
     regions, pictures = 0, browser.new_page()
     for dark in (False, True):
         for platform, width, height in LIST_WINDOWS:
-            pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce', timezone_id='UTC') for _ in range(2)]
+            pages = [window(browser, width, height) for _ in range(2)]
             ours, theirs = pages
             watch(ours, client, errors)
-            for page in pages: page.clock.set_fixed_time('2026-04-08T12:00:00Z')
             for name, mine, other, region in LISTS:
                 for page, origin in ((ours, client), (theirs, proto + 'index.html')):
                     page.goto(origin + f'?platform={platform}&view=mail' + ('&theme=dark' if dark else ''))
@@ -841,10 +887,9 @@ def session_look(browser, app_origin, page_origin, proto, errors):
         for width, height in ((1440, 920), (360, 780)):
             query = '?platform=web&view=mail' + ('&theme=dark' if dark else '')
             for origin, region in ((app_origin, '.authBody'), (page_origin, '.dialog')):
-                ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce') for _ in range(2)]
+                ours, theirs = pages = [window(browser, width, height) for _ in range(2)]
                 watch(ours, origin, errors)
                 for page, address in ((ours, origin), (theirs, proto + 'index.html')):
-                    page.clock.set_fixed_time('2026-04-08T12:00:00')
                     page.goto(address + query)
                     ready(page)
                     page.click('[data-do=profile]')
@@ -877,7 +922,7 @@ if shots: shots.mkdir(parents=True, exist_ok=True)
 servers, errors = [], []
 try:
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
+        browser = pw.chromium.launch(executable_path=shutil.which('chromium'), args=STEADY)
         for name in ('page', 'app'):
             server, origin = serve(root / 'dist' / name, policy)
             servers.append(server)
@@ -891,6 +936,7 @@ try:
         letters(browser, page_origin, errors)
         session(browser, app_origin, page_origin, errors)
         session_news(browser, app_origin, errors)
+        still_sees_motion(browser)
         session_look(browser, app_origin, page_origin, proto, errors)
         compare(browser, page_origin, proto, errors)
         lists(browser, page_origin, proto, errors)
