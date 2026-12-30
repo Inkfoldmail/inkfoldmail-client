@@ -170,12 +170,12 @@ export function createStore(core, { changed, navigate }) {
 
   // --- News and the connection
 
-  /** Opens the news and catches up with what happened before. */
+  /** Opens the news and catches up with what happened before. After a failure it asks for the folders too: they may never have come. */
   function connect() {
     begun = true
     clearTimeout(timer)
     return attempt(async () => {
-      if (trouble || !state.mailboxes.length) await navigate()
+      if (trouble) await navigate()
       live?.close?.()
       live = null
       try { await listen() } catch (e) {
@@ -246,7 +246,9 @@ export function createStore(core, { changed, navigate }) {
       }
       waiting.splice(waiting.indexOf(patches), 1)
       await afterwards()
-      const done = [...before.keys()].filter(id => isDone(id, patches.get(id)))
+      // When something failed, letters that were already so do not count as changed.
+      const same = id => problem !== null && Object.entries(patches.get(id)).every(([key, value]) => valueNow(before.get(id), key) === value)
+      const done = [...before.keys()].filter(id => isDone(id, patches.get(id)) && !same(id))
       const undo = new Map(done.map(id => [id, Object.fromEntries(Object.keys(patches.get(id)).map(key => [key, valueNow(before.get(id), key)]))]))
       return { done, problem, undo }
     })
@@ -283,7 +285,7 @@ export function createStore(core, { changed, navigate }) {
     get trouble() { return trouble },
     /** Whether the list on the screen has its first letters. */
     get loaded() { return viewNow().loaded },
-    /** Loads the list on the screen, if that has not begun. It connects as soon as the folders are there. */
+    /** Loads the list on the screen, if that has not begun. After a new login it connects as soon as the folders are there. */
     ensure() {
       const view = viewNow()
       if (!begun && state.mailboxes.length) connect()

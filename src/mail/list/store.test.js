@@ -296,6 +296,29 @@ test('no connection: the letters stay, a change is put back, and it catches up b
   assert.equal(store.find(first).keywords.$flagged, undefined)
 })
 
+test('a first start without a connection says so, and the letters come by themselves', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const pass = async (ms = 0) => { for (let i = 0; i < 40; i++) { t.mock.timers.tick(i ? 0 : ms); await new Promise(setImmediate) } }
+  const fake = createFake()
+  change({ view: 'mail', folder: 'Inbox', query: '', only: '', letter: null, mailboxes: [], me: { name: '', address: '' } })
+  const store = createStore(fake.port, { changed() { store.ensure() }, async navigate() { change({ me: await fake.port.sessionGet(), mailboxes: (await fake.port.mailboxGet({ ids: null })).list }) } })
+  stores.push(store)
+  fake.offline(true)
+  store.connect()
+  await pass()
+  assert.deepEqual([store.trouble, store.loaded], ['notKnown', false])
+  fake.offline(false)
+  await pass(2_000)
+  assert.deepEqual([store.trouble, store.rows().length], [null, 11])
+})
+
+test('a refused change of many counts no letter that was already so', async () => {
+  const { fake, store } = await open()
+  fake.refuse('encryptedEmailSet', 'rateLimit', { retryAfter: 5 })
+  const { done, problem } = await store.mark(ids(store), '$seen', true)
+  assert.deepEqual([done, problem], [[], 'rateLimit'])
+})
+
 test('a list that cannot be loaded is not asked for again and again', async () => {
   const { fake, store, calls } = await open()
   fake.refuse('encryptedEmailQuery', 'rateLimit', { retryAfter: 60 })
@@ -321,6 +344,7 @@ test('a server without news: the list works, and connecting again catches up', a
   change({ folder: 'Inbox', query: '', only: '', mailboxes: [] })
   const store = createStore(fake.port, { changed() { store.ensure() }, async navigate() { change({ mailboxes: (await fake.port.mailboxGet({ ids: null })).list }) } })
   stores.push(store)
+  change({ mailboxes: (await fake.port.mailboxGet({ ids: null })).list })
   await store.connect()
   await settle()
   assert.deepEqual([store.trouble, store.rows().length], [null, 11])
