@@ -39,6 +39,7 @@ export function show(title, content, name = '', dismissed = null) {
 
 /** Opens the full page of signing in, joining and recovery. It cannot be dismissed: only `close` ends it. */
 export function showGate(title, text, content, dark) {
+  hideToast()
   open('gate', html`<div class="gate" role="dialog" aria-modal="true" aria-label="${title}"><div class="gateBox">
   <div class="gateArt">${scene(dark ? 'flight-night' : 'flight-day')}<span>${brand()}</span></div>
   <div class="authBody"><div class="authHead">${brand()}${gateTheme(dark)}</div>

@@ -64,11 +64,11 @@ export function sidebar() {
 	 <div class="land">${scene(state.dark ? 'flight-night' : 'flight-day', 'Tsuru delivering Ori over the lake')}</div></aside>`
 }
 
-/** The pane beside a list when nothing is chosen. */
-export function quietReader() {
+/** The pane beside a list when nothing is chosen. `unread` when the list shows only what is not read yet. */
+export function quietReader(unread = false) {
   const { view, query, folder, dark } = state, keepsakes = labels()[3]?.id === folder
-  const key = dark ? 'night' : query ? 'summer' : keepsakes ? 'spring' : 'autumn'
-  const caption = view === 'contacts' ? 'For the people who make your day.' : query ? 'Let’s look a little further.' : keepsakes ? 'For the letters you’ll read again.' : 'A little room to breathe.'
+  const key = dark ? 'night' : query ? 'summer' : keepsakes ? 'spring' : unread ? 'dusk' : 'autumn'
+  const caption = view === 'contacts' ? 'For the people who make your day.' : query ? 'Let’s look a little further.' : keepsakes ? 'For the letters you’ll read again.' : unread ? 'The rest of the day is yours.' : 'A little room to breathe.'
   return html`<section class="reader pane quiet"><div class="postcard">${scene(key, 'Ori on a quiet afternoon')}<p>${caption}</p></div></section>`
 }
 
@@ -114,7 +114,7 @@ export function render() {
   markActive()
   if ($('.timeline')) $('.timeline').scrollTop = hours ?? 7.65 * 76
   if (scroller()) scroller().scrollTop = listTop
-  history.replaceState(null, '', `?platform=${platform}&view=${view}`)
+  try { history.replaceState(null, '', `?platform=${platform}&view=${view}`) } catch { /* not where the window has no address */ }
 }
 
 /** Draws the panes for a changed search and leaves the field in which the member is typing. */

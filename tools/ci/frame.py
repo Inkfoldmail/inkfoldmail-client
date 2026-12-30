@@ -34,7 +34,7 @@ def serve(folder, header=None):
 
         def log_message(self, *_): pass
     class Server(http.server.ThreadingHTTPServer):
-        request_queue_size = 128  # the default of 5 turns away some of the browser's connections
+        request_queue_size = 128
     server = Server(('127.0.0.1', 0), functools.partial(Handler, directory=str(folder)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, f'http://127.0.0.1:{server.server_port}/'
@@ -45,13 +45,12 @@ def watch(page, origin, errors):
     page.on('pageerror', lambda e: errors.append(f'page: {e}'))
     page.on('request', lambda r: None if r.url.startswith((origin, 'blob:', 'data:')) else errors.append(f'another host: {r.url}'))
     page.on('response', lambda r: errors.append(f'{r.status}: {r.url}') if r.status >= 400 else None)
-    # "Aborted" is a file that the browser gave up because the window was drawn again or closed. What the policy or the server
-    # refuses has another name, and `load` proves that each file arrives.
+    # The check itself closes and redraws windows while files are on their way. `load` proves that each file arrives.
     page.on('requestfailed', lambda r: None if 'ERR_ABORTED' in (r.failure or '') else errors.append(f'failed: {r.url} {r.failure}'))
 
 
 def until(page, test, seconds=20):
-    # Playwright's own wait builds its test from a text inside the page, which the policy forbids.
+    # The page's policy forbids `eval`, so the test is asked for from outside.
     end = time.monotonic() + seconds
     while not page.evaluate(test):
         assert time.monotonic() < end, f'waited {seconds} s for {test}'
@@ -91,10 +90,14 @@ def load(browser, origin, name, errors):
     bad = page.evaluate(LOAD, files)
     assert not bad, f'{name}: not loaded: {bad}'
     until(page, "[...document.querySelectorAll('video')].length===2&&[...document.querySelectorAll('video')].every(v=>v.currentTime>0&&!v.paused)")
+    # Ori has styles inside its own file. It moves, so the policy lets them work.
+    first = page.locator('.brand img').screenshot()
+    page.wait_for_timeout(1200)
+    assert page.locator('.brand img').screenshot() != first, f'{name}: Ori stands still'
     page.emulate_media(reduced_motion='reduce')
     until(page, "!document.querySelector('video')&&document.querySelector('.land img')")
     assert page.evaluate("document.getAnimations().length") == 0
-    print(f'{name}: 4 font faces and {len(files)} pictures and films load; the two films of the window play, and stop with reduced motion')
+    print(f'{name}: 4 font faces and {len(files)} pictures and films load; Ori and the two films of the window move, and stop with reduced motion')
     page.close()
 
 
@@ -212,7 +215,7 @@ def flight(browser, origin, errors):
 
 BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.querySelector(sel)].map(e=>{
  const r=e.getBoundingClientRect(),s=getComputedStyle(e)
- return [e.tagName,e.getAttribute('class')?.trim().replace(/ +/g,' ')||'',r.x,r.y,r.width,r.height,s.font,s.color,s.backgroundColor,s.borderRadius,s.boxShadow,s.cursor,e.getAttribute('aria-label')||''].join('|')
+ return [e.tagName,e.getAttribute('class')?.trim().replace(/ +/g,' ')||'',r.x,r.y,r.width,r.height,s.font,s.color,s.backgroundColor,s.borderRadius,s.boxShadow,s.cursor,s.animation,e.getAttribute('aria-label')||'',new URL(e.getAttribute('src')||'x:',location).pathname.split('/').pop(),e.autoplay,e.loop,e.muted].join('|')
 })"""
 
 
@@ -233,35 +236,36 @@ DIFFERENCE = """async both=>{
 }"""
 
 
-# A window that was drawn in steps rounds a few pixels of a corner or a shadow differently, so both are drawn from nothing.
+# Both windows are drawn from nothing before a picture, so that both have the same history.
 AFRESH = """async()=>{
  const frames=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),stage=document.querySelector('#stage').style
  stage.display='none';await frames();stage.display='';await frames()
 }"""
 
 
-class PixelsDiffer(Exception): pass
-
-
 def wait_for_pictures(*pages):
     for page in pages: until(page, '[...document.images].every(i=>i.complete)')
 
 
-def one_screen(browser, pictures, client, proto, errors, dark, screen):
-    """Compares one screen and what opens from it. Returns the number of regions."""
+def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=False):
+    """Compares one screen and what opens from it. Returns the number of regions. With motion on there are no pictures to compare."""
     platform, width, height, view, parts = screen
     name = f'{platform} {width} {view} {"dark" if dark else "light"}'
     query = f'?platform={platform}&view={view}' + ('&theme=dark' if dark else '')
     regions = 0
-    ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce') for _ in range(2)]
+    ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='no-preference' if moving else 'reduce') for _ in range(2)]
     watch(ours, client, errors)
 
     def both(region, step=''):
         nonlocal regions
         what = f'{name} {step} {region}'
+        # Every animation of the styles, one second after its start.
+        for page in pages: page.evaluate('document.getAnimations().forEach(a=>{a.pause();a.currentTime=1000})')
         a, b = ours.evaluate(BOXES, region), theirs.evaluate(BOXES, region)
         first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
         assert a == b, f'{what} differs: {first}'
+        regions += 1
+        if moving: return
         for page in pages: page.evaluate(AFRESH)
         x, y = (page.locator(region).first.screenshot() for page in pages)
         far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
@@ -269,8 +273,7 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen):
             if shots:
                 (shots / 'client.png').write_bytes(x)
                 (shots / 'prototype.png').write_bytes(y)
-            raise PixelsDiffer(f'{what}: {count} pixels differ, by up to {far} of 255')
-        regions += 1
+            errors.append(f'{what}: {count} pixels differ, by up to {far} of 255')
 
     def rest(page):
         page.mouse.move(0, 0)
@@ -287,7 +290,7 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen):
         theirs.evaluate("mail=mail.filter(m=>m.box!=='Drafts');render()")
         wait_for_pictures(*pages)
         keep()
-        # The panes belong to later cards, and what they show changes how the browser rounds a few pixels elsewhere.
+        # The panes belong to later cards.
         for page in pages: page.evaluate("document.querySelector('.panes').replaceChildren()")
         for region in parts: both(region)
         if view != 'mail': return regions
@@ -326,21 +329,13 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen):
 
 
 def compare(browser, client, proto, errors):
-    regions, repeated, pictures = 0, [], browser.new_page()
+    regions, pictures = 0, browser.new_page()
     for dark in (False, True):
         for screen in SCREENS:
-            # In some loads the browser shrinks the small picture of Ori a little differently (seen: up to 29 of 255, inside that
-            # picture only), and the client alone differs from itself in the same way. So a screen gets six loads to be equal in every
-            # pixel. A real difference is there in all six; one of place, size or style ends the check at once.
-            for tries in range(1, 7):
-                try:
-                    regions += one_screen(browser, pictures, client, proto, errors, dark, screen)
-                    break
-                except PixelsDiffer as e:
-                    if tries == 6: raise
-                    repeated.append(str(e))
-    print(f'look: {regions} regions are equal to the prototype, in place, size, style and every pixel')
-    for one in repeated: print('  loaded again after', one)
+            regions += one_screen(browser, pictures, client, proto, errors, dark, screen)
+    moving = sum(one_screen(browser, pictures, client, proto, errors, dark, screen, True) for dark in (False, True) for screen in (SCREENS[0], SCREENS[7]))
+    print(f'motion on: {moving} regions have the same elements, files, places, sizes, styles and animations')
+    print(f'look: {regions} regions compared with the prototype in place, size, style and every pixel')
 
 
 if shots: shots.mkdir(parents=True, exist_ok=True)

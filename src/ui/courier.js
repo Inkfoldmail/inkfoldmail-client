@@ -97,7 +97,7 @@ function foldNote(c,stock,p,caption,lines){
  }
  c.restore()
 }
-function draw(c,A,t,arriving,copy){
+export function draw(c,A,t,arriving,copy){
  const ease=(start,end)=>smooth((t-start)/(end-start))
  const inbound=ease(arriving?0:1.3,arriving?1.95:2.64)
  const outbound=ease(arriving?2.18:2.82,arriving?3.58:4.76)

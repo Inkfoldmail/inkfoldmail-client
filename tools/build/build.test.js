@@ -75,9 +75,10 @@ test('the courier flies as in the prototype: only the first lines, one name and 
   assert.deepEqual(ours.filter(l => !theirs.includes(l)), [
     "// The prototype's `courier.js` as a module: the drawing is unchanged, `run` is told whether it is night.",
     "import { asset } from './parts.js'",
+    'export function draw(c,A,t,arriving,copy){',
     'export async function run(canvas,arriving,copy,done,dark){',
   ])
-  assert.deepEqual(theirs.filter(l => !ours.includes(l)), ['const Courier=(()=>{', 'async function run(canvas,arriving,copy,done){', 'return {run,draw}', '})();'])
+  assert.deepEqual(theirs.filter(l => !ours.includes(l)), ['const Courier=(()=>{', 'function draw(c,A,t,arriving,copy){', 'async function run(canvas,arriving,copy,done){', 'return {run,draw}', '})();'])
 })
 
 /** `src/` as it will be when the four app-only cards are in. */
