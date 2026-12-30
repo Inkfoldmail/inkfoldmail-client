@@ -114,13 +114,13 @@ test('attributes from html stand after a space, one after the other', () => {
 
 test('every attribute that loads something takes a checked address, and one that styles or runs something takes no value', () => {
   const good = address('https://example.com/')
-  for (const make of [x => html`<img srcset="${x}">`, x => html`<object data="${x}"></object>`, x => html`<a ping="${x}"></a>`, x => html`<body background="${x}">`,
-    x => html`<iframe srcdoc="${x}"></iframe>`]) {
+  for (const make of [x => html`<img srcset="${x}">`, x => html`<object data="${x}"></object>`, x => html`<a ping="${x}"></a>`, x => html`<body background="${x}">`]) {
     assert.throws(() => make('https://example.com/'), /address/)
     assert.match(String(make(good)), /="https:\/\/example\.com\/"/)
   }
-  for (const make of [x => html`<i style="${x}"></i>`, x => html`<i style="width:${x}px"></i>`, x => html`<i onclick="${x}"></i>`, x => html`<i OnFocus='${x}'></i>`]) {
-    for (const value of ['x', 3, null, good, color('#fff')]) assert.throws(() => make(value), /takes no value/)
+  for (const make of [x => html`<i style="${x}"></i>`, x => html`<i style="width:${x}px"></i>`, x => html`<i onclick="${x}"></i>`, x => html`<i OnFocus='${x}'></i>`,
+    x => html`<iframe srcdoc="${x}"></iframe>`, x => html`<iframe SrcDoc='a${x}'></iframe>`]) {
+    for (const value of ['x', '', 3, null, good, color('#fff')]) assert.throws(() => make(value), /takes no value/)
   }
   assert.equal(String(html`<i data-on="${'x'}" data-data="${'y'}"></i>`), '<i data-on="x" data-data="y"></i>')
 })

@@ -4,7 +4,7 @@
  */
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
-const ADDRESSES = ['href', 'xlink:href', 'src', 'poster', 'action', 'formaction', 'srcset', 'data', 'ping', 'background', 'srcdoc']
+const ADDRESSES = ['href', 'xlink:href', 'src', 'poster', 'action', 'formaction', 'srcset', 'data', 'ping', 'background']
 
 /** Markup that this file built. The private field is the mark: no text, and no object that data can bring, has it. */
 class Markup {
@@ -55,7 +55,8 @@ function join(strings, values, start) {
   }
   const quoted = value => {
     if (Markup.is(value)) throw new TypeError(`${name} takes a value, not markup`)
-    if (name === 'style' || name.startsWith('on')) throw new TypeError(`${name} takes no value`)
+    // `srcdoc` is a whole page. C06 brings the one kind of value that it may take.
+    if (name === 'style' || name === 'srcdoc' || name.startsWith('on')) throw new TypeError(`${name} takes no value`)
     if (ADDRESSES.includes(name) && !(Checked.is(value, 'address') && out.length === from)) throw new TypeError(`${name} takes one whole address() and no plain value`)
     if (name === 'data-style' && !Number.isFinite(value) && !Checked.is(value, 'color')) throw new TypeError('data-style takes numbers and color()')
   }
@@ -88,7 +89,7 @@ function join(strings, values, start) {
  * Builds HTML: html`<b title="${tip}">${text}</b>`. Every value is escaped, except markup from this function and lists, which are
  * taken entry by entry. A value stands between tags or inside quotes. In a tag and outside quotes only attributes from this function
  * may stand, after a space: html`<input ${html`required`}>`. An address (`href`, `src` and the like) takes only what `address` returned;
- * `style` and `on…` take no value.
+ * `style`, `srcdoc` and `on…` take no value.
  * Write `data-style="…"` for `style="…"`, which the page's policy blocks; `put` and `swap` set it. It takes numbers and `color`.
  * What does not fit is a `TypeError`.
  */
