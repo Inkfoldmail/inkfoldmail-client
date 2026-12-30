@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { APP_ONLY as APP_PORT } from '../../src/port/port.js'
 import { APP_ONLY, build } from './build.js'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -113,10 +114,33 @@ test('a page that asks for an app-only screen does not build', () => {
   assert.throws(() => build('page', join(tmp, 'wrong'), from), /app\/cards\.js.*account\/join\/screen\.js/)
 })
 
+test('the page starts with the port of a page, the app with that of an app', async () => {
+  // The built start file runs as it is; only `main.js`, which needs a window, tells here what it was given.
+  const started = async target => {
+    const out = join(tmp, 'started-' + target)
+    build(target, out)
+    writeFileSync(join(out, 'app/main.js'), 'export const start = given => { globalThis.given = given }')
+    writeFileSync(join(out, 'package.json'), '{"type":"module"}')
+    globalThis.localStorage ??= {}
+    await import(pathToFileURL(join(out, 'app/start.js')))
+    return globalThis.given
+  }
+  const page = (await started('page')).port, app = (await started('app')).port
+  assert.ok(APP_PORT.length > 20)
+  assert.deepEqual(APP_PORT.filter(name => name in page), [])
+  assert.deepEqual(APP_PORT.filter(name => !(name in app)), [])
+  for (const port of [page, app]) assert.equal((await port.sessionGet()).address, 'jamie.rivera@example.com')
+})
+
 test('the page keeps nothing in the browser', () => {
   for (const f of files(page).filter(f => f.endsWith('.js'))) {
     assert.doesNotMatch(read(page, f).replace(/^\s*(\/\/|\*|\/\*).*$/gm, ''), /localStorage|sessionStorage|indexedDB|document\.cookie|serviceWorker/, f)
   }
+})
+
+test('the policy is this one, word for word', () => {
+  assert.equal(read(root, 'tools/build/policy.txt'), "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob: data:; "
+    + "font-src 'self'; media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\n")
 })
 
 test('the page carries the policy; only the part that a page cannot carry is left to the server', () => {

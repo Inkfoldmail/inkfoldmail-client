@@ -1,10 +1,11 @@
 // The small parts that every screen is made of, as the prototype draws them (`client.js`, `workspace.js`, `access.js`).
-import { html, trusted } from './html.js'
+import { address, color, html, trusted } from './html.js'
 import { symbols } from './icons.js'
 
-export const asset = file => 'style/assets/' + file
+/** The address of one of our own files. */
+export const asset = file => address('style/assets/' + file)
 export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches
-export const colors = ['#9278df', '#f0a255', '#34ae91', '#da7895', '#6587dc']
+export const colors = ['#9278df', '#f0a255', '#34ae91', '#da7895', '#6587dc'].map(color)
 export const friends = { mochi: 'Mochi', pip: 'Pip', maple: 'Maple', luna: 'Luna' }
 
 export const ic = (name, n = 19) => html`<svg width="${n}" height="${n}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${trusted(symbols[name])}</svg>`
@@ -38,6 +39,6 @@ export const illustration = (title, text, friend, action = '', label = '', card 
 /** The pictures of the sample people by address. The server has no portraits, so everybody else gets the initials. */
 export const portraits = new Map()
 
-export const avatar = ({ name, address }, size = 40) => portraits.has(address)
-  ? html`<img class="avatar" src="${asset(portraits.get(address))}" width="${size}" height="${size}" alt="">`
+export const avatar = ({ name, address: mail }, size = 40) => portraits.has(mail)
+  ? html`<img class="avatar" src="${asset(portraits.get(mail))}" width="${size}" height="${size}" alt="">`
   : html`<span class="avatar" data-style="width:${size}px;height:${size}px">${name.split(' ').map(w => [...w][0]).join('').slice(0, 2)}</span>`

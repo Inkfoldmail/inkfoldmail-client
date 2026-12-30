@@ -9,9 +9,6 @@ from playwright.sync_api import sync_playwright
 root = Path(__file__).resolve().parents[2]
 shots = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 policy = (root / 'tools/build/policy.txt').read_text().strip()
-# The frame has no style inside its markup, so it has to work without this permission too. HTML mail (C06) needs it.
-strict = policy.replace("style-src 'self' 'unsafe-inline'", "style-src 'self'")
-assert strict != policy
 
 # What C04 gives to the look check (C13): platform, width, height, view, and the regions that have to be equal to the prototype's.
 WINDOW, PHONE = ['header', 'aside'], ['header', 'nav.bottom']
@@ -220,8 +217,9 @@ BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.q
 
 
 # Measured: of the first four runs in the workflow three were equal in every pixel, and one had 9 pixels of one header off by 1 of 255.
-# Nobody sees 2 of 255; everything above it fails.
-LIMIT = 2
+# So a region may have pixels that are off by 1, and at most 24 of them: the 9 that were measured, with a margin.
+# Raise either number only with a new measurement, written here and shown in the pull request.
+LIMIT, PIXELS = 1, 24
 DIFFERENCE = """async both=>{
  const [a,b]=await Promise.all(both.map(async data=>{
   const im=new Image();im.src='data:image/png;base64,'+data;await im.decode()
@@ -272,8 +270,8 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
         for page in pages: page.evaluate(AFRESH)
         x, y = (page.locator(region).first.screenshot() for page in pages)
         far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if 0 < far <= LIMIT: print(f'{what}: {count} pixels differ, by up to {far} of 255')
-        if far > LIMIT:
+        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
+        if far > LIMIT or count > PIXELS:
             if shots:
                 (shots / 'client.png').write_bytes(x)
                 (shots / 'prototype.png').write_bytes(y)
@@ -338,8 +336,10 @@ def compare(browser, client, proto, errors):
         for screen in SCREENS:
             regions += one_screen(browser, pictures, client, proto, errors, dark, screen)
     moving = sum(one_screen(browser, pictures, client, proto, errors, dark, screen, True) for dark in (False, True) for screen in (SCREENS[0], SCREENS[7]))
+    # An empty list, or a way out that is too early, must not pass.
+    assert (regions, moving) == (132, 32), f'{regions} and {moving} regions were compared, not 132 and 32'
     print(f'motion on: {moving} regions have the same elements, files, places, sizes, styles and animations')
-    print(f'look: {regions} regions compared with the prototype in place, size and style, and every pixel within {LIMIT} of 255')
+    print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
 
 if shots: shots.mkdir(parents=True, exist_ok=True)
@@ -347,8 +347,8 @@ servers, errors = [], []
 try:
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=shutil.which('chromium'))
-        for name, header in (('page', strict), ('app', policy)):
-            server, origin = serve(root / 'dist' / name, header)
+        for name in ('page', 'app'):
+            server, origin = serve(root / 'dist' / name, policy)
             servers.append(server)
             load(browser, origin, name, errors)
             if name == 'page': page_origin = origin

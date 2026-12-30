@@ -2,6 +2,6 @@
 import './cards.js'
 import './cards-app.js'
 import { start } from './main.js'
-import * as sample from './sample.js'
+import { openApp, pictures } from './sample.js'
 
-start({ ...sample, keep: localStorage })
+start({ port: openApp(), pictures, keep: localStorage })
