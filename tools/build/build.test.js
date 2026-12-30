@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { APP_ONLY as APP_PORT } from '../../src/port/port.js'
-import { APP_ONLY, build } from './build.js'
+import { APP_ONLY, APP_SESSION, build } from './build.js'
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const src = join(root, 'src')
@@ -109,6 +109,17 @@ test('the page has none of the app-only screens, the app has all', () => {
   for (const f of files(page)) assert.doesNotMatch(f, names)
 })
 
+test('the page has no password form and no new password, and no screen there names the calls', () => {
+  assert.equal(APP_SESSION, 'account/session/app')
+  assert.ok(existsSync(join(app, APP_SESSION, 'new-password.js')) && existsSync(join(app, APP_SESSION, 'sign-in.js')))
+  assert.deepEqual(files(page).filter(f => f.startsWith('account/session/')), ['account/session/session.js', 'account/session/texts.js'])
+  for (const f of files(page).filter(f => f.endsWith('.js') && !/^(port|fake)\//.test(f))) {
+    const code = read(page, f).replace(/^\s*(\/\/|\*|\/\*).*$/gm, '')
+    assert.doesNotMatch(code, /passwordSet|new-?password|signInForm|type="password"/i, f)
+    if (f !== 'app/sample.js') assert.doesNotMatch(code, /\.login\(/, f)
+  }
+})
+
 test('a page that asks for an app-only screen does not build', () => {
   const from = later(dir => writeFileSync(join(dir, 'app/cards.js'), "import '../account/join/screen.js'\n"))
   assert.throws(() => build('page', join(tmp, 'wrong'), from), /app\/cards\.js.*account\/join\/screen\.js/)
@@ -119,7 +130,7 @@ test('the page starts with the port of a page, the app with that of an app', asy
   const started = async target => {
     const out = join(tmp, 'started-' + target)
     build(target, out)
-    writeFileSync(join(out, 'app/main.js'), 'export const start = given => { globalThis.given = given }')
+    writeFileSync(join(out, 'app/main.js'), 'export const start = given => { globalThis.given = given }\nexport const loadNavigation = () => {}')
     writeFileSync(join(out, 'package.json'), '{"type":"module"}')
     globalThis.localStorage ??= {}
     await import(pathToFileURL(join(out, 'app/start.js')))

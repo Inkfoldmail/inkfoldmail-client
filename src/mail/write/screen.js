@@ -14,16 +14,16 @@ const $ = s => document.querySelector(s)
 const FOLDERS = ['Sent', 'Scheduled', 'Drafts'], KEEP = { keep: true }
 /** How long a letter waits for "Undo": the flight, and the notice after it. */
 const UNDO_SECONDS = 15
+const limits = () => state.me.limits ?? LIMITS
 const seconds = () => Math.floor(Date.now() / 1000)
 
 let port, outbox
-/** The letter in the editor: `{ id, files, changed, busy }`, with the id of its draft if it has one. */
+/** The letter in the editor: `{ id, form, files, changed, busy }`, with the id of its draft if it has one. */
 let writing = null
 /** In each folder the id of the letter that is open beside the list. */
 let picked = {}
 /** Names by address, from the first drafts and the letters that the member answered. */
 let names = new Map()
-let limits = LIMITS
 let drawn = 0
 /** The letter whose flight or notice is on the screen: `{ id, notice }`. */
 let told = null
@@ -162,6 +162,7 @@ function editor(body = '') {
 
 /** Opens the editor. A letter that is open in it already becomes a draft first. */
 export function write(data = {}) {
+  if (dialogOpen() === 'gate') return
   if (writing?.busy) return toast(BUSY)
   if (dialogOpen() === 'writer' && writing?.changed) save()
   writing = { id: data.id, files: [...data.files ?? []], changed: false, busy: false }
@@ -171,14 +172,23 @@ export function write(data = {}) {
  <input id="upload" type="file" multiple hidden><div id="attached">${fileButtons(writing.files)}</div>
  <div class="schedule" hidden>${field('Send at local time', 'when', localDate(seconds() + 3600), 'datetime-local')}<label class="quick"><input type="checkbox" name="soon"> In 15 seconds instead</label><small>We send it at this time. At most 7 days ahead.</small></div>${field('Subject', 'subject', data.subject)}${editor(data.body)}
 <div class="writing">${btn('improve', [ic('sparkles', 17), 'Polish with Ori'], 'textlink')}${btn('saveDraft', 'Save draft', 'textlink')}</div><div class="foot"><small>${KEPT}</small>${submit(SEND)}</div></form>`, 'writer', leave)
+  writing.form = $('#composeForm')
 }
 
 const BUSY = 'Your letter is on its way to the server. One moment.'
 const read = () => {
-  const { to, cc, bcc, subject, body } = Object.fromEntries(new FormData($('#composeForm')))
+  const { to, cc, bcc, subject, body } = Object.fromEntries(new FormData(writing.form))
   return { to, cc, bcc, subject, body, files: writing.files }
 }
 const save = () => outbox.keep(read(), writing.id)
+
+/** Something else took the editor's place, such as a page over the whole window. The form still has what was typed: it becomes a draft. */
+function rescue() {
+  if (!writing || writing.busy || writing.form.isConnected) return
+  if (writing.changed) save()
+  writing = null
+  redraw()
+}
 
 function saveAndShow() {
   const { id } = save()
@@ -233,7 +243,7 @@ function filesChanged() {
 async function attach(input) {
   const mine = writing, chosen = [...input.files]
   input.value = ''
-  if ([...mine.files.map(f => f.bytes.length), ...chosen.map(f => f.size)].reduce((a, b) => a + b, 0) > limits.uploadBytes) return toast('The files of a letter can have 72 MB together.')
+  if ([...mine.files.map(f => f.bytes.length), ...chosen.map(f => f.size)].reduce((a, b) => a + b, 0) > limits().uploadBytes) return toast('The files of a letter can have 72 MB together.')
   try {
     const files = await Promise.all(chosen.map(async f => ({ name: f.name, type: f.type || 'application/octet-stream', bytes: new Uint8Array(await f.arrayBuffer()) })))
     if (writing !== mine || mine.busy) return
@@ -300,7 +310,7 @@ onSubmit('composeForm', async ({ when, soon }, form) => {
   if (writing.busy) return
   const later = !form.querySelector('.schedule').hidden, at = soon ? seconds() + 15 : Math.floor(Date.parse(when) / 1000)
   if (later && !(at > seconds())) return toast('Choose a future date and time')
-  if (later && at > seconds() + limits.holdSeconds) return toast('Choose a time within the next 7 days.')
+  if (later && at > seconds() + limits().holdSeconds) return toast('Choose a time within the next 7 days.')
   const mine = visit, button = form.querySelector('[type=submit]')
   writing.busy = true
   $('.dialoghead button').focus()
@@ -311,10 +321,13 @@ onSubmit('composeForm', async ({ when, soon }, form) => {
   writing.busy = false
   form.inert = false
   put(button, html`${later ? SCHEDULE : SEND}`)
-  if (wrong(result)) return
+  if (wrong(result)) {
+    if (writing) writing.changed = true
+    return rescue()
+  }
   if (writing.id) outbox.drop(writing.id)
   writing = null
-  close()
+  if (form.isConnected) close()
   onItsWay(result.row)
 })
 
@@ -322,6 +335,7 @@ onSubmit('composeForm', async ({ when, soon }, form) => {
 function onItsWay({ id }) {
   const row = outbox.row(id)
   goTo(planned(row) ? 'Scheduled' : 'Sent', id)
+  if (dialogOpen() === 'gate') return
   if (planned(row)) return toast('Scheduled · ' + timings(row.holdUntil))
   if (row.state === 'notKnown') return toast(words(row).long, null, 8000)
   told = { id }
@@ -399,7 +413,6 @@ const unsaved = () => writing?.changed || writing?.busy || outbox.atRisk()
 
 onStart(given => {
   open(given, firstDrafts)
-  port.sessionGet().then(session => { limits = session.limits }).catch(() => { /* the folders tell the member */ })
   askStates()
   setInterval(() => {
     const looking = state.view === 'mail' && FOLDERS.includes(state.folder) && !document.hidden
@@ -409,6 +422,7 @@ onStart(given => {
   document.addEventListener('change', e => { if (e.target.id === 'upload') attach(e.target) })
   // The preview hides the field, and a hidden field cannot show what is missing.
   document.addEventListener('invalid', e => { if (e.target.name === 'body' && e.target.hidden) preview(false) }, true)
+  new MutationObserver(rescue).observe($('#panel'), { childList: true })
   window.addEventListener('beforeunload', e => { if (unsaved()) e.preventDefault() })
 })
 
@@ -416,6 +430,6 @@ onStart(given => {
 onForget(() => {
   if (!port) return
   if (!('login' in port)) return open(port)
-  if (writing?.changed && $('#composeForm')) save()
+  if (writing?.changed) save()
   writing = null
 })
