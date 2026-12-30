@@ -6,6 +6,7 @@
 set -eu
 LC_ALL=C
 export LC_ALL
+unset CDPATH # it would redirect the relative cd below
 
 die() { echo "verify-import: $*" >&2; exit 1; }
 
@@ -31,6 +32,7 @@ compare() {
   [ -n "$2" ] || die "$1 lists no files"
   { printf '%s\n' "$2" | sed 's/^/E /'; printf '%s\n' "$3" | sed 's/^/A /'; } | awk -v name="$1" '
     { line = substr($0, 3); i = index(line, "  "); h = substr(line, 1, i - 1); p = substr(line, i + 2) }
+    $1 == "E" && (p in want) { print "repeated: " p; bad++; next }
     $1 == "E" { want[p] = h; n++; next }
     i == 0 { next }
     !(p in want) { print "extra:   " p; bad++; next }
