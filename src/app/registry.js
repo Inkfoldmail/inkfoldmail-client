@@ -10,9 +10,13 @@ function add(map, key, value) {
   map.set(key, value)
 }
 
-/** Draws one pane of the window. `draw()` returns the `<section class="… pane">` as markup, each time the frame draws. */
+/**
+ * Draws one pane of the window. `draw()` returns the `<section class="… pane">` as markup, each time the frame draws.
+ * `mail.list:Drafts` is the pane of that folder alone and goes before `mail.list`, but not for a search. If it returns `null`,
+ * `mail.list` draws.
+ */
 export function onPane(name, draw) {
-  if (!PANES.includes(name)) throw new TypeError(`no pane ${name}`)
+  if (!PANES.includes(name.split(':')[0])) throw new TypeError(`no pane ${name}`)
   add(panes, name, draw)
 }
 
@@ -25,6 +29,25 @@ export const onAction = (name, run, { keep = false } = {}) => add(actions, name,
 /** Answers a form by its `id`, with its fields as an object. The dialog stays open until `run` closes it. */
 export const onSubmit = (id, run) => add(forms, id, run)
 
+const starts = []
+
+/** Hands the port to a card, once, before the first folders are loaded. */
+export const onStart = run => starts.push(run)
+
+let answer = () => false
+
+/** One card (C08) shows a refusal that ends every screen, as a page over the whole window. */
+export const onRefused = run => { answer = run }
+
+/**
+ * A screen asks this first when a call of the port threw. `true`: the window shows it already (signed out, removed, suspended), so say
+ * nothing more. `opening` only where the whole mailbox did not open: then every refusal is shown.
+ */
+export const refused = (error, opening = false) => answer(error, opening)
+
+export const startAll = port => { for (const run of starts) run(port) }
 export const pane = name => panes.get(name)
+/** What the panes of a folder draw: its own one first, then the general one. Nothing if no card draws here yet. */
+export const drawPane = (name, { folder, query }) => !query && pane(`${name}:${folder}`)?.() || pane(name)?.()
 export const actionFor = name => actions.get(name)
 export const formFor = id => forms.get(id)

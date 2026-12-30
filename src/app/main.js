@@ -4,8 +4,8 @@ import { friends, option, portraits } from '../ui/parts.js'
 import { shiftMonth, today } from '../ui/dates.js'
 import { close, dialogOpen, dismiss, gateDark, holdTab, land, runUndo, show, toast } from '../ui/dialog.js'
 import { createAction, isCompact, isMobile, keepWidth, modules, platformIcon, platforms, render, renderSearch, sidebar, sizeList, switcher, themeButton } from './frame.js'
-import { actionFor, formFor, onAction } from './registry.js'
-import { change, state } from './state.js'
+import { actionFor, formFor, onAction, refused, startAll } from './registry.js'
+import { change, state, visit } from './state.js'
 
 const $ = s => document.querySelector(s)
 
@@ -115,9 +115,11 @@ function listen() {
 
 /** Asks for the member and the folders, and draws them. A card calls it after it changed a label or read a letter. */
 export async function loadNavigation(port) {
+  const mine = visit
   const [me, { list }] = await Promise.all([port.sessionGet(), port.mailboxGet({ ids: null })])
   const inbox = list.find(box => box.role === 'inbox')
   const unread = inbox && await port.encryptedEmailQuery({ filter: { inMailbox: inbox.id, notKeyword: '$seen' }, limit: 0, calculateTotal: true })
+  if (mine !== visit) return
   change({
     me, mailboxes: list.sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1)),
     counts: { ...state.counts, Inbox: unread?.total ?? 0 },
@@ -142,6 +144,7 @@ export async function start({ port, keep, pictures = {} }) {
   if (friend && Object.hasOwn(friends, friend)) change({ friend })
   change({ day: today(), dark: params.get('theme') === 'dark' })
   listen()
+  startAll(port)
   render()
-  try { await loadNavigation(port) } catch { toast('Your folders could not be loaded') }
+  try { await loadNavigation(port) } catch (e) { if (!refused(e, true)) toast('Your folders could not be loaded') }
 }
