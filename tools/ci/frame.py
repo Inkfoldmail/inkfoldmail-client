@@ -458,6 +458,9 @@ def hostile(pw, folder):
                 assert 'Hello Jamie' in frame.inner_text('body'), f'{sample.name} {way}: the letter is not shown'
                 frame.evaluate(CLICK_ALL)
                 page.wait_for_timeout(300)
+                # Our own window may load its own pictures again when it is drawn again; the letters name none of them.
+                own = page.evaluate("[...document.querySelectorAll('img')].map(i=>new URL(i.src).pathname)")
+                asked[:] = [a for a in asked if a not in own]
                 if way != 'in the client': met[:] = [m for m in met if '/' in m]
                 assert not (met or asked or strange), f'{sample.name} {way}: {met} {asked} {strange}'
                 assert page.url == address and page.title().startswith('Mail'), f'{sample.name} {way}: moved our window'
