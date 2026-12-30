@@ -68,7 +68,7 @@ export function say(form, text, role = 'alert') {
   const line = document.createElement('small')
   line.setAttribute('role', role)
   line.textContent = text
-  if (role === 'alert') line.style.color = 'var(--danger)'
+  if (role === 'alert') line.className = 'error'
   form.lastElementChild.before(line)
 }
 
@@ -89,7 +89,10 @@ onAction('profile', () => show('Your workspace', html`${callout(state.me.name, s
 async function signOut() {
   try { await port.logout() } catch (e) {
     // The session is open, or nobody knows. So the mailbox stays, and the member decides about the next try.
-    if (refused(e)) return
+    if (refused(e)) {
+      if (e.type === 'accountSuspended') say(document.querySelector('#againForm'), 'You are still signed in.')
+      return
+    }
     const text = e.type === 'notKnown' ? 'The server did not answer. We do not know whether you are signed out.' : `You are still signed in. ${reason(e)}`
     return toast(text, signOut, 12000, 'Try again')
   }

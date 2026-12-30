@@ -510,6 +510,7 @@ def session(browser, app_origin, page_origin, errors):
     page.evaluate('fake.suspend(true)')
     leave(page)
     gate(page, 'Account suspended')
+    alert(page, 'You are still signed in.')
     page.keyboard.press('Enter')
     page.wait_for_timeout(200)
     gate(page, 'Account suspended')
@@ -589,12 +590,13 @@ def session(browser, app_origin, page_origin, errors):
 
 
 def session_look(browser, app_origin, page_origin, proto, errors):
-    """The gate with its form, and the workspace dialog, against the prototype's without the rows that ours cannot have."""
+    """The gate with its form, and the workspace dialog, against the prototype's without the rows that ours cannot have.
+    The picture beside the form is among the regions of C04."""
     regions, pictures = 0, browser.new_page()
     for dark in (False, True):
         for width, height in ((1440, 920), (360, 780)):
             query = '?platform=web&view=mail' + ('&theme=dark' if dark else '')
-            for origin, region in ((app_origin, '.gateBox'), (page_origin, '.dialog')):
+            for origin, region in ((app_origin, '.authBody'), (page_origin, '.dialog')):
                 ours, theirs = pages = [browser.new_page(viewport={'width': width, 'height': height}, reduced_motion='reduce') for _ in range(2)]
                 watch(ours, origin, errors)
                 for page, address in ((ours, origin), (theirs, proto + 'index.html')):
@@ -602,10 +604,10 @@ def session_look(browser, app_origin, page_origin, proto, errors):
                     page.goto(address + query)
                     ready(page)
                     page.click('[data-do=profile]')
-                    if region == '.gateBox':
+                    if region == '.authBody':
                         page.click('.dialog [data-do=signOut]')
                         page.wait_for_selector('.gate form')
-                if region == '.gateBox':
+                if region == '.authBody':
                     theirs.evaluate("""()=>{
                       document.querySelectorAll('.endpoint,label:has(.username),.badges,.explore').forEach(e=>e.remove())
                       const field=document.querySelector('.gate label'),input=field.querySelector('input')
