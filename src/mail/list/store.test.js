@@ -296,7 +296,7 @@ test('no connection: the letters stay, a change is put back, and it catches up b
   assert.equal(store.find(first).keywords.$flagged, undefined)
 })
 
-test('a first start without a connection says so, and the letters come by themselves', async t => {
+for (const news of [true, false]) test(`a first start without a connection says so, and the letters come by themselves, ${news ? 'with' : 'without'} news`, async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const pass = async (ms = 0) => { for (let i = 0; i < 40; i++) { t.mock.timers.tick(i ? 0 : ms); await new Promise(setImmediate) } }
   const fake = createFake()
@@ -308,6 +308,7 @@ test('a first start without a connection says so, and the letters come by themse
   await pass()
   assert.deepEqual([store.trouble, store.loaded], ['notKnown', false])
   fake.offline(false)
+  if (!news) fake.refuse('newsOpen', 'notFound')
   await pass(2_000)
   assert.deepEqual([store.trouble, store.rows().length], [null, 11])
 })
