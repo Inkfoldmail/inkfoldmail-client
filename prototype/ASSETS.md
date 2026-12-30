@@ -9,24 +9,25 @@ Everything in this folder is an unchanged copy, except this file and `IMPORT.sha
 
 ## Left out
 
-| Path | Why |
+| Folder | Why |
 |---|---|
 | `release/` | Output of the prototype's build |
 | `screenshots/`, `admin/screenshots/` | Output of its capture scripts |
-| `assets/hand.ttf` | Handwritten Thin by phitradesign: third-party, redistribution not clearly allowed: open, for the CEO |
 
-The three folders are most of the size of the source. Links to them in the prototype's own documents do not work here;
+These three folders are most of the size of the source. Links to them in the prototype's own documents do not work here;
 the files are in the source repository. Nothing that the prototype's `.gitignore` files exclude was in the source.
 
-### The handwriting font
+## The handwriting font
 
-Its note, `assets/phitradesign-license.txt`, is kept. It says "free for commercial use" and "All rights reserved", and does
-not mention passing the file on. Until that is settled:
+`assets/hand.ttf` is Handwritten Thin by phitradesign, a third-party font. Its note, `assets/phitradesign-license.txt`, says:
 
-- Text in `style.css` that asks for the font (the handwriting option, signatures, postcards) falls back to Inter. The
-  drawings in `courier.js` fall back to the browser's sans-serif font.
-- These files still name the font and need it, as read in the code, not run: `build.py` reads it to embed it,
-  `offline-assets.json` lists it for the offline copy, which is all or nothing, and `qa/reel.cjs` loads it.
+> Copyright © 2013 phitradesign. All rights reserved.
+
+> "This Font is free for commercial use, but Im always happy about donations."
+> This permission is for the Thin font, not the additional paid styles.
+
+The note does not state whether the file may be passed on. The font is included by the CEO's decision of 2026-12-30:
+"we wont to use everything from prototype including fonts, style colors, illustrations, animations everything pixel to pixel as is".
 
 ## What is known about the artwork
 
@@ -51,6 +52,7 @@ no Lucide marker of its own. The licence names no file in the table.
 | `flight-night.mp4` | 528814 | film | no licence file; the CEO's answer of 2026-12-30 |
 | `flight-night.webp` | 16886 | picture | no licence file; the CEO's answer of 2026-12-30 |
 | `flight.webp` | 105706 | picture | no licence file; the CEO's answer of 2026-12-30 |
+| `hand.ttf` | 30472 | font (phitradesign Handwritten Thin) | `phitradesign-license.txt`: "free for commercial use", "All rights reserved"; the note does not state whether the file may be passed on; included by the CEO's decision of 2026-12-30, quoted above |
 | `inter-400.woff2` | 19316 | font (Inter) | `inter-OFL.txt` |
 | `inter-500.woff2` | 19824 | font (Inter) | `inter-OFL.txt` |
 | `inter-600.woff2` | 24036 | font (Inter) | `inter-OFL.txt` |
@@ -82,7 +84,7 @@ no Lucide marker of its own. The licence names no file in the table.
 | `p7.webp` | 6466 | picture, portrait of a person | no licence file; the CEO's answer of 2026-12-30 |
 | `p8.webp` | 7422 | picture, portrait of a person | no licence file; the CEO's answer of 2026-12-30 |
 | `p9.webp` | 8536 | picture, portrait of a person | no licence file; the CEO's answer of 2026-12-30 |
-| `phitradesign-license.txt` | 431 | licence text | itself: the note for `hand.ttf`, which is left out |
+| `phitradesign-license.txt` | 431 | licence text | itself: the note for `hand.ttf` |
 | `pip.webp` | 86840 | picture | no licence file; the CEO's answer of 2026-12-30 |
 | `portrait-luna.webp` | 470490 | picture | no licence file; the CEO's answer of 2026-12-30 |
 | `portrait-maple.webp` | 519836 | picture | no licence file; the CEO's answer of 2026-12-30 |
