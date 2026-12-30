@@ -163,7 +163,7 @@ texts are proposals.
 | Every screen | "Demo", "Simulated", "Sample" where the real function works | It would be untrue | The word goes, the rest stays |
 | Foot of the editor (C07) | "Demo only · Local delivery" | Neither is true | "Drafts stay on this device until you close this window" |
 | Encryption in the editor (C07, N9) | "Encrypt body", which can be ticked, and "Local simulation. Only the body is sealed on send. …" | Nothing would be sealed. Who ticked it would rely on it | "Encrypt body" stays and cannot be ticked; "Not built yet. This letter goes out like ordinary mail." |
-| States of a letter (C07) | Nothing: the prototype only has "Sent" and "Scheduled" | The server has eight ends and ways, one of them "unknown" | The table in `docs/status/C07.md` |
+| States of a letter (C07) | Nothing: the prototype only has "Sent" and "Scheduled" | The server has seven states, one of them "unknown" | The table in `docs/status/C07.md` |
 | The courier (`send`, `incoming`) | "Undo send", "Inkfoldmail · Demo delivery" | As above. C04 has the flight; the line under it comes from C07 and C14 | "Undo", and the state that is known |
 | A pane or a button whose card is not built (C04) | Nothing: the prototype has them all | It would be an empty window. Goes away with the last card | "Not built yet", "This screen comes with a later card." |
 | The folders do not load (C04) | Nothing: it has no server | The member would see no labels and not know why | "Your folders could not be loaded" |

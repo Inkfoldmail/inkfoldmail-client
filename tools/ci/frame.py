@@ -442,8 +442,15 @@ def sending(browser, origin, errors):
         if step: page.evaluate(ACT, step)
         assert page.evaluate("[document.documentElement,...document.querySelectorAll('.dialog,.letter,.mails')].every(e=>e.scrollWidth<=e.clientWidth)"), 'scrolls sideways'
     assert page.evaluate('localStorage.length+sessionStorage.length') == 0
+    # A draft is lost with the window, so the browser asks first.
+    fill()
+    key('Escape')
+    notice('Draft saved')
+    asked = []
+    page.on('dialog', lambda d: (asked.append(d.type), d.accept()))
+    with page.expect_event('close'): page.close(run_before_unload=True)
+    assert asked == ['beforeunload'], f'a draft goes with the window without a question: {asked}'
     print('sending: editor, drafts, undo, every state, "send again", a lost answer and a later time')
-    page.close()
 
 
 BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.querySelector(sel)].map(e=>{
