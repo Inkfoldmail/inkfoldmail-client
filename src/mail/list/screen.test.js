@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFake } from '../../fake/fake.js'
 import { news } from '../../fake/testing.js'
-import { pane, startCards } from '../../app/registry.js'
+import { pane, startAll } from '../../app/registry.js'
 import { change, forget, state } from '../../app/state.js'
 import { html } from '../../ui/html.js'
 
@@ -16,7 +16,7 @@ const settle = async () => { for (let i = 0; i < 40; i++) await news() }
 
 /** Another view is on the screen while the letters come, because Node has no window to draw them in. */
 async function begin(fake) {
-  startCards(fake.port)
+  startAll(fake.port)
   change({ view: 'mail', folder: 'Inbox', me: await fake.port.sessionGet(), mailboxes: (await fake.port.mailboxGet({ ids: null })).list })
   draw()
   change({ view: 'contacts' })
@@ -94,4 +94,18 @@ test('after the session has ended the list holds no letter, and no news come any
   const out = draw()
   assert.deepEqual(state.list, [])
   assert.doesNotMatch(out, /class="row|Kyoto/)
+})
+
+test('a first start without a connection says so in the list', async () => {
+  const fake = createFake()
+  fake.offline(true)
+  change({ view: 'contacts', folder: 'Inbox', letter: null, mailboxes: [] })
+  startAll(fake.port)
+  await settle()
+  change({ view: 'mail' })
+  const out = draw()
+  forget() // it would try again
+  assert.match(out, /No connection/)
+  assert.match(out, /Try again/)
+  assert.match(out, /aria-busy="false"/)
 })

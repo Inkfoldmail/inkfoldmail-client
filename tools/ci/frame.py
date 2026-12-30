@@ -429,8 +429,8 @@ def lists(browser, client, proto, errors):
 
 
 # Another device of the same member, and the connection: the check plays them on a pretend server of its own.
-OWN_SERVER = """()=>Promise.all([import('/fake/fake.js'),import('/app/registry.js'),import('/app/main.js')]).then(async([{createFake},{startCards},{loadNavigation}])=>{
- window.server=createFake();window.phone=server.device('2'.repeat(32));startCards(server.port);await loadNavigation(server.port)
+OWN_SERVER = """()=>Promise.all([import('/fake/fake.js'),import('/app/registry.js'),import('/app/main.js')]).then(async([{createFake},{startAll},{loadNavigation}])=>{
+ window.server=createFake();window.phone=server.device('2'.repeat(32));startAll(server.port);await loadNavigation(server.port)
 })"""
 
 

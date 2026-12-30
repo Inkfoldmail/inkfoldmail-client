@@ -4,7 +4,7 @@ import { friends, option, portraits } from '../ui/parts.js'
 import { shiftMonth, today } from '../ui/dates.js'
 import { close, dialogOpen, dismiss, gateDark, holdTab, land, runUndo, show, toast } from '../ui/dialog.js'
 import { createAction, isCompact, isMobile, keepWidth, modules, platformIcon, platforms, refresh, render, renderSearch, sidebar, sizeList, switcher, themeButton } from './frame.js'
-import { actionFor, formFor, onAction, startCards } from './registry.js'
+import { actionFor, formFor, onAction, startAll } from './registry.js'
 import { change, state, visit } from './state.js'
 
 const $ = s => document.querySelector(s)
@@ -145,7 +145,7 @@ export async function start({ port, keep, pictures = {} }) {
   if (Object.hasOwn(platforms, params.get('platform'))) change({ platform: params.get('platform') })
   if (friend && Object.hasOwn(friends, friend)) change({ friend })
   change({ day: today(), dark: params.get('theme') === 'dark' })
-  startCards(port)
+  startAll(port)
   listen()
   render()
   try { await loadNavigation(port) } catch { toast('Your folders could not be loaded') }

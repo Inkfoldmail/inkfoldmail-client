@@ -41,7 +41,7 @@ export const onRefused = run => { answer = run }
  */
 export const refused = (error, opening = false) => answer(error, opening)
 
-export const startCards = port => starts.forEach(run => run(port))
+export const startAll = port => starts.forEach(run => run(port))
 export const pane = name => panes.get(name)
 export const actionFor = name => actions.get(name)
 export const formFor = id => forms.get(id)
