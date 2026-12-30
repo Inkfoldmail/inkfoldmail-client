@@ -504,7 +504,7 @@ def letters(browser, origin, errors):
     for width, height, name in ((1440, 920, '1440'), (360, 780, '360')):
         page.set_viewport_size({'width': width, 'height': height})
         page.wait_for_selector('.mails .queueNote')
-        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        until(page, 'document.documentElement.scrollWidth<=innerWidth', 5)  # the window draws again for its new size
         if shots: page.screenshot(path=shots / f'list-offline-{name}.png')
         act(page, CLIENT, 'folder:Archive')
         page.wait_for_selector('.mails .empty [data-do=check]')
@@ -540,6 +540,14 @@ MEMBER = "document.querySelectorAll('#app .label').length+(document.querySelecto
 OPEN = "!document.querySelector('.gate')&&document.querySelectorAll('#app .label').length===4"
 
 
+def quiet(page):
+    """Waits until no card asks the server any more: the lists (C05) load after the window has opened."""
+    before = None
+    while before != (now := page.evaluate('calls.length')):
+        before = now
+        page.wait_for_timeout(300)
+
+
 def session(browser, app_origin, page_origin, errors):
     said = []
 
@@ -551,6 +559,8 @@ def session(browser, app_origin, page_origin, errors):
         page.clock.install()
         with_fake(page, origin + ('?theme=dark' if dark else ''), name, offline)
         if not offline: ready(page)
+        # News (C05) tell of the end of a session before the notice does, so this check has a server without them; `session_news` has them.
+        page.evaluate("fake.capability('news',false)")
         return page
 
     def gate(page, title):
@@ -633,17 +643,8 @@ def session(browser, app_origin, page_origin, errors):
         assert page.evaluate(MEMBER) == 5
         page.click('#notice button')
         gate(page, 'Welcome back')
-        # The second time without news (C05): they would tell that the session has ended.
-        if ran == 'false': page.evaluate("fake.refuse('newsOpen','notFound')")
         type_password(page, 'sample password')
         until(page, OPEN)
-    # With news the client learns that the logout did happen, and shows it.
-    page.wait_for_timeout(200)
-    page.evaluate("fake.loseAnswer('logout',{ran:true})")
-    leave(page)
-    gate(page, 'Welcome back')
-    type_password(page, 'sample password')
-    until(page, OPEN)
     page.evaluate("fake.refuse('logout','rateLimit',{retryAfter:60})")
     leave(page)
     notice(page, 'You are still signed in. Too many attempts. Try again in 1 minute.')
@@ -654,6 +655,7 @@ def session(browser, app_origin, page_origin, errors):
         page.keyboard.press('Enter')
     page.click('[data-do=profile]')
     page.click('.dialog [data-do=newPassword]')
+    quiet(page)
     before = page.evaluate('calls.length')
     change('sample password', 'new-secret-22', 'new-secret-23')
     alert(page, 'The two new passwords are not the same.', '.dialog')
@@ -688,6 +690,7 @@ def session(browser, app_origin, page_origin, errors):
     until(page, OPEN)
 
     # Suspended: the window is covered, and "Try again" opens it once the server says so.
+    quiet(page)
     page.evaluate('fake.suspend(true)')
     leave(page)
     gate(page, 'Account suspended')
@@ -706,6 +709,7 @@ def session(browser, app_origin, page_origin, errors):
     assert page.evaluate(OPEN)
 
     # Removed: no call follows, so no key, token or stored thing is deleted, and nothing of the member stays in the window.
+    quiet(page)
     page.evaluate('fake.revoke()')
     asked = page.evaluate("async()=>{const {refused}=await import('/app/registry.js');calls.length=0;try{await fake.port.sessionGet()}catch(e){return [e.type,refused(e),refused(e)]}}")
     assert asked == ['deviceRevoked', True, True], asked
@@ -785,6 +789,46 @@ def session(browser, app_origin, page_origin, errors):
     print('session: sign in, sign out, new password, removed, suspended and no connection work, and no password is left behind')
 
 
+def session_news(browser, origin, errors):
+    """With news the window learns by itself that the session has ended and that the device was removed. "Check mail" finds a suspension,
+    and the letters come again after it."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 800}, reduced_motion='reduce')
+    watch(page, origin, errors)
+    with_fake(page, origin, 'app', False)
+    ready(page)
+    rows = "document.querySelectorAll('.mails .row').length===11"
+
+    def gate(title):
+        until(page, f"document.querySelector('.gate h1')?.textContent==={title!r}")
+
+    def opened():
+        until(page, OPEN)
+        until(page, rows)
+        quiet(page)
+    opened()
+    # The answer to the logout is lost, but it did happen.
+    page.evaluate("fake.loseAnswer('logout',{ran:true})")
+    page.click('[data-do=profile]')
+    page.click('.dialog [data-do=signOut]')
+    gate('Welcome back')
+    assert page.evaluate(MEMBER) == 0
+    page.fill('.gate input', 'sample password')
+    page.keyboard.press('Enter')
+    opened()
+    page.evaluate('fake.suspend(true)')
+    page.click('[data-do=check]')
+    gate('Account suspended')
+    page.evaluate('fake.suspend(false)')
+    page.keyboard.press('Enter')
+    opened()
+    assert page.query_selector('.queueNote') is None, 'the list still says that it could not be loaded'
+    page.evaluate('fake.revoke()')
+    gate('This device was removed')
+    assert page.evaluate(MEMBER) == 0 and page.evaluate('dropped.length') == 0
+    page.close()
+    print('session with news: a logout and a removal show by themselves, and the letters come again after a suspension')
+
+
 def session_look(browser, app_origin, page_origin, proto, errors):
     """The gate with its form, and the workspace dialog, against the prototype's without the rows that ours cannot have.
     The picture beside the form is among the regions of C04."""
@@ -842,6 +886,7 @@ try:
         servers.append(server)
         letters(browser, page_origin, errors)
         session(browser, app_origin, page_origin, errors)
+        session_news(browser, app_origin, errors)
         session_look(browser, app_origin, page_origin, proto, errors)
         compare(browser, page_origin, proto, errors)
         lists(browser, page_origin, proto, errors)

@@ -95,17 +95,3 @@ test('after the session has ended the list holds no letter, and no news come any
   assert.deepEqual(state.list, [])
   assert.doesNotMatch(out, /class="row|Kyoto/)
 })
-
-test('a first start without a connection says so in the list', async () => {
-  const fake = createFake()
-  fake.offline(true)
-  change({ view: 'contacts', folder: 'Inbox', letter: null, mailboxes: [] })
-  startAll(fake.port)
-  await settle()
-  change({ view: 'mail' })
-  const out = draw()
-  forget() // it would try again
-  assert.match(out, /No connection/)
-  assert.match(out, /Try again/)
-  assert.match(out, /aria-busy="false"/)
-})

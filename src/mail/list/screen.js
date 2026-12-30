@@ -24,7 +24,6 @@ onStart(port => {
   })
   store?.end()
   store = open()
-  store.connect()
   onForget(() => {
     store.end()
     store = open()

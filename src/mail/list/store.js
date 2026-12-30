@@ -287,7 +287,7 @@ export function createStore(core, { changed, navigate }) {
     get trouble() { return trouble },
     /** Whether the list on the screen has its first letters. */
     get loaded() { return viewNow().loaded },
-    /** Loads the list on the screen, if that has not begun. After a new login it connects as soon as the folders are there. */
+    /** Loads the list on the screen, if that has not begun. It connects as soon as the folders are there. */
     ensure() {
       const view = viewNow()
       // Folders that came after a failure mean that the server answers again: C08's "Try again" loads them.
