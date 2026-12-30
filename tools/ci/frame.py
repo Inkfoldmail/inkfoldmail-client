@@ -598,6 +598,14 @@ def same_region(pictures, ours, theirs, region, what, errors, moving=False):
     x, y = (page.locator(region).first.screenshot() for page in pages)
     far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
     if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
+    if ' editor' in what:  # measurement, to be removed: what does a window that stands still draw?
+        for who, page, first in (('client', ours, x), ('prototype', theirs, y)):
+            state = page.evaluate("[document.fonts.status,document.getAnimations().length,document.activeElement.tagName,[...document.images].every(i=>i.complete),scrollX+scrollY,document.querySelector('.fields')?.scrollTop]")
+            seen = []
+            for n in range(12):
+                if n % 2: page.evaluate(AFRESH)
+                seen.append(tuple(pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (first, page.locator(region).first.screenshot())])[:2]))
+            print(f'measured {what}: {who} {state} against its own first picture: {seen}')
     if far > LIMIT or count > PIXELS:
         if shots:
             (shots / 'client.png').write_bytes(x)
