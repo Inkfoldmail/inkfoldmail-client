@@ -465,6 +465,10 @@ BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.q
 # So a region may have pixels that are off by 1, and at most 24 of them: the 9 that were measured, with a margin.
 # Raise either number only with a new measurement, written here and shown in the pull request.
 LIMIT, PIXELS = 1, 24
+# Measured in run 52790598069: one window that nothing changed, drawn eleven times, differed from its own first picture by 151 pixels, by up
+# to 5 of 255, in nine of them. The same 151 pixels had failed against the prototype. So a pair over the limits is drawn again, at most
+# this often in all. The limits stay, and what really differs does so in every drawing.
+DRAWINGS = 5
 DIFFERENCE = """async both=>{
  const [a,b]=await Promise.all(both.map(async data=>{
   const im=new Image();im.src='data:image/png;base64,'+data;await im.decode()
@@ -560,18 +564,12 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
         assert a == b, f'{what} differs: {first}'
         regions += 1
         if moving: return
-        for page in pages: page.evaluate(AFRESH)
-        x, y = (page.locator(region).first.screenshot() for page in pages)
-        if step.startswith('editor'):  # measurement, to be removed: does one window draw itself twice the same?
-            for who, page, first in (('client', ours, x), ('prototype', theirs, y)):
-                seen = []
-                for _ in range(10):
-                    page.evaluate(AFRESH)
-                    again = page.locator(region).first.screenshot()
-                    seen.append(tuple(pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (first, again)])[:2]))
-                print(f'measured {what}: {who} against its own first picture: {seen}')
-        far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
-        if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
+        for _ in range(DRAWINGS):
+            for page in pages: page.evaluate(AFRESH)
+            x, y = (page.locator(region).first.screenshot() for page in pages)
+            far, count, place = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
+            if far: print(f'{what}: {count} pixels differ, by up to {far} of 255, {place}')
+            if far <= LIMIT and count <= PIXELS: break
         if far > LIMIT or count > PIXELS:
             if shots:
                 (shots / 'client.png').write_bytes(x)
