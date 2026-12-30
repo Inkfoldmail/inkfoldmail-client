@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { actionFor, onAction, onPane, onStart, pane, startAll } from './registry.js'
+import { actionFor, onAction, onPane, onRefused, onStart, pane, refused, startAll } from './registry.js'
 import { change, state } from './state.js'
 
 test('two cards cannot take the same place, and a wrong place has a name', () => {
@@ -21,12 +21,16 @@ test('only change changes the state', () => {
   assert.throws(() => change({ querry: '' }), /no querry/)
 })
 
-test('every card gets the port that the client was started with, once', () => {
-  const port = {}, given = []
-  onStart(p => given.push(['one', p]))
-  onStart(p => given.push(['two', p]))
-  assert.deepEqual(given, [])
+test('every card gets the port, and a refusal that no card shows stays with the caller', () => {
+  const port = {}, got = []
+  onStart(p => got.push(p))
+  onStart(p => got.push(p))
   startAll(port)
-  assert.deepEqual(given.map(([card]) => card), ['one', 'two'])
-  assert.ok(given.every(([, p]) => p === port))
+  assert.deepEqual(got.map(p => p === port), [true, true])
+  assert.equal(refused({ type: 'signedOut' }), false)
+  onRefused(({ type }) => type === 'signedOut')
+  assert.equal(refused({ type: 'signedOut' }), true)
+  assert.equal(refused({ type: 'limit' }), false)
+  assert.throws(() => onRefused(() => true), /onRefused is taken/)
+  assert.equal(refused({ type: 'limit' }), false)
 })

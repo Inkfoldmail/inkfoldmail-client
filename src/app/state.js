@@ -39,9 +39,11 @@ export const onForget = run => forgetters.push(run)
 /** Goes up when the session has ended. An answer to a call from before belongs to nobody: compare, and drop it. */
 export let visit = 0
 
-/** The session has ended: only the looks stay. */
+/** The session has ended: only the looks stay. Every card is told, also after one that throws; the first error is reported afterwards. */
 export function forget() {
   visit++
   change(Object.fromEntries(Object.entries(first).filter(([key]) => !looks.includes(key))))
-  for (const run of forgetters) run()
+  const errors = []
+  for (const run of forgetters) try { run() } catch (e) { errors.push(e) }
+  if (errors.length) queueMicrotask(() => { throw errors[0] })
 }
