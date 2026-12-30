@@ -27,21 +27,24 @@ export const onSubmit = (id, run) => add(forms, id, run)
 
 const starts = []
 
-/** Hands the card the port: `run(port)` is called once, when the client starts. */
-export const onStart = run => { starts.push(run) }
+/** Hands the port to a card, once, before the first folders are loaded. */
+export const onStart = run => starts.push(run)
 
-let answer = () => false
+let answer = null
 
 /** One card (C08) shows a refusal that ends every screen, as a page over the whole window. */
-export const onRefused = run => { answer = run }
+export function onRefused(run) {
+  if (answer) throw new TypeError('onRefused is taken')
+  answer = run
+}
 
 /**
  * A screen asks this first when a call of the port threw. `true`: the window shows it already (signed out, removed, suspended), so say
  * nothing more. `opening` only where the whole mailbox did not open: then every refusal is shown.
  */
-export const refused = (error, opening = false) => answer(error, opening)
+export const refused = (error, opening = false) => answer?.(error, opening) ?? false
 
-export const startAll = port => starts.forEach(run => run(port))
+export const startAll = port => { for (const run of starts) run(port) }
 export const pane = name => panes.get(name)
 export const actionFor = name => actions.get(name)
 export const formFor = id => forms.get(id)
