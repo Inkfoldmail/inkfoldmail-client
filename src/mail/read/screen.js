@@ -118,7 +118,7 @@ async function download(attachmentId) {
   a.href = url
   a.click()
   setTimeout(giveBack, 2000, url)
-  toast('The file goes to your downloads and stays on this computer')
+  toast('The file goes to your downloads and stays on this device')
 }
 
 onStart(given => { port = given })

@@ -55,7 +55,7 @@ function files(letter) {
   const checked = letter.check === 'checked'
   return html`<div class="files">${letter.attachments.map(({ id, name }) => {
     const chip = [ic('paperclip', 15), html`<span>${fileName(name)}</span>`]
-    return checked ? btn('download:' + id, [chip, ic('download', 15)], 'fileChip', 'Download ' + fileName(name)) : html`<div class="fileChip">${chip}</div>`
+    return checked ? btn('download:' + id, [chip, ic('download', 15)], 'fileChip', 'Download ' + fileName(name)) : html`<div class="fileChip" data-style="display:flex;align-items:center;gap:6px">${chip}</div>`
   })}${!checked && html`<small>Files can be saved only from a letter that passed its check.</small>`}</div>`
 }
 
@@ -121,10 +121,10 @@ export function drawLetter({ letter, opened, trouble, pictures, related, list, m
   const away = role('archive') || role('trash'), seen = letter.keywords.$seen, star = letter.keywords.$flagged
   const labels = mailboxes.filter(box => box.role === null)
   const [state, kind] = trust(letter)
-  return html`<section class="reader pane"><div class="utilities">${back(narrow)}${tool('move:' + (away ? 'Inbox' : 'Archive'), away ? 'inbox' : 'archive', away ? 'Move to inbox' : 'Archive')}${!role('trash') && tool('move:Trash', 'trash-2', 'Move to trash')}${tool('unread', seen ? 'mail' : 'mail-open', seen ? 'Mark unread' : 'Mark as read')}${!mobile && !role('sent') && !role('trash') && tool('snooze', 'clock-3', 'Snooze')}${tool('more', 'ellipsis', 'More actions')}${!mobile && html`<span class="divider"></span>`}${checked && btn('ai', [ic('sparkles', 17), 'Ask Ori'], 'ask')}${!mobile && pager(id, list)}</div>
+  return html`<section class="reader pane"><div class="utilities">${back(narrow)}${tool('move:' + (away ? 'Inbox' : 'Archive'), away ? 'inbox' : 'archive', away ? 'Move to inbox' : 'Archive')}${!role('trash') && tool('move:Trash', 'trash-2', 'Move to trash')}${tool('unread', seen ? 'mail' : 'mail-open', seen ? 'Mark unread' : 'Mark as read')}${!mobile && !role('sent') && !role('trash') && tool('snooze', 'clock-3', 'Snooze')}${tool('more', 'ellipsis', 'More actions')}${!mobile && checked && html`<span class="divider"></span>`}${checked && btn('ai', [ic('sparkles', 17), 'Ask Ori'], 'ask')}${!mobile && pager(id, list)}</div>
 <div class="scroll letter"><article><div class="headline"><h1>${failed ? FAILED : letter.subject || '(No subject)'}</h1>${labels.map((l, i) => letter.mailboxIds[l.id] && html`<span class="tag" data-style="--color:${colors[i % 5]}">${l.name}</span>`)}${tool('star:' + id, 'star', star ? 'Remove star' : 'Star message', star ? 'gold' : '')}</div>
 ${!failed && sender(letter, me)}
-<div class="deliveryMeta"><div class="letterMeta">${ic('mail', 14)}${me.address}${btn('mailTrust', [pill(state, kind), ic('chevron-right', 13)], 'trust', 'View message security')}</div>${letter.cc?.length > 0 && html`<small>Cc ${letter.cc.map(who).join(', ')}</small>`}</div><div class="copy">${failed ? callout(FAILED, 'Its text is not shown, because somebody may have changed it. The letter stays here until you move it.', 'kura')
+<div class="deliveryMeta" ${failed && html`data-style="margin-top:23px"`}><div class="letterMeta">${ic('mail', 14)}${me.address}${btn('mailTrust', [pill(state, kind), ic('chevron-right', 13)], 'trust', 'View message security')}</div>${letter.cc?.length > 0 && html`<small>Cc ${letter.cc.map(who).join(', ')}</small>`}</div><div class="copy">${failed ? callout(FAILED, 'Its text is not shown, because somebody may have changed it. The letter stays here until you move it.', 'kura')
     : trouble ? [callout('This letter could not be opened', trouble, 'kura'), btn('read:' + id, 'Try again', 'secondary')]
       : !opened ? html`<p role="status">Checking this letter…</p>`
         : letter.text === null ? callout('Not checked yet', 'This device cannot check the letter now, so its text is not shown. The sender, the subject and the date are only what the letter claims.', 'kura')
