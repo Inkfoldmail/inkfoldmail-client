@@ -465,6 +465,18 @@ def sending(browser, origin, errors):
         fill()
         page.evaluate("async()=>{const s=await import('/app/state.js'),{render}=await import('/app/frame.js'),{close}=await import('/ui/dialog.js');s.forget();close();s.change({folder:'Drafts'});render()}")
         assert SECRET not in page.content() and page.query_selector('.row') is None, 'something of a letter stayed'
+    # A revoked device loses its unsent drafts, at once.
+    begin()
+    page.evaluate('write.open(fake.port)')
+    page.evaluate(ACT, 'compose')
+    fill()
+    key('Escape')
+    notice('Draft saved')
+    page.evaluate('fake.revoke()')
+    page.evaluate('write.askStates()')
+    page.wait_for_selector('.gate')
+    page.evaluate("async()=>{(await import('/ui/dialog.js')).close();(await import('/app/state.js')).change({folder:'Drafts'});(await import('/app/frame.js')).render()}")
+    assert SECRET not in page.content() and page.query_selector('.row') is None, 'a revoked device kept a draft'
     assert not any(SECRET in line for line in said), 'the text of a letter is in a log'
     # A narrow window.
     page.set_viewport_size({'width': 360, 'height': 780})
