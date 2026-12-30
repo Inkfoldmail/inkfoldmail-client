@@ -2,7 +2,7 @@
 import { html, put, swap } from '../ui/html.js'
 import { avatar, brand, btn, colors, ic, illustration, ori, scene, tool, visible } from '../ui/parts.js'
 import { daynum, fmt, monthGrid, today } from '../ui/dates.js'
-import { pane } from './registry.js'
+import { drawPane, pane } from './registry.js'
 import { state } from './state.js'
 
 const $ = s => document.querySelector(s)
@@ -80,8 +80,8 @@ function notBuilt(cls, title) {
 function panes() {
   const { view, folder, detail } = state, narrow = isMobile()
   if (view === 'calendar') return pane('calendar.page')?.() ?? notBuilt('calendar', monthTitle())
-  const list = () => pane(view + '.list')?.() ?? notBuilt('inbox', view === 'contacts' ? 'Contacts' : labels().find(l => l.id === folder)?.name ?? folder)
-  const page = () => pane(view + '.page')?.() ?? quietReader()
+  const list = () => drawPane(view + '.list', state) ?? notBuilt('inbox', view === 'contacts' ? 'Contacts' : labels().find(l => l.id === folder)?.name ?? folder)
+  const page = () => drawPane(view + '.page', state) ?? quietReader()
   if (narrow) return detail ? page() : list()
   return [list(), html`<div class="grip" role="separator" aria-orientation="vertical" aria-label="Resize list" title="Drag to resize. Double-click to reset." aria-valuemin="304" tabindex="0"></div>`, page()]
 }

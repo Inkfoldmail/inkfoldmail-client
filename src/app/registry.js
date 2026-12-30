@@ -10,9 +10,13 @@ function add(map, key, value) {
   map.set(key, value)
 }
 
-/** Draws one pane of the window. `draw()` returns the `<section class="… pane">` as markup, each time the frame draws. */
+/**
+ * Draws one pane of the window. `draw()` returns the `<section class="… pane">` as markup, each time the frame draws.
+ * `mail.list:Drafts` is the pane of that folder alone and goes before `mail.list`, but not for a search. If it returns `null`,
+ * `mail.list` draws.
+ */
 export function onPane(name, draw) {
-  if (!PANES.includes(name)) throw new TypeError(`no pane ${name}`)
+  if (!PANES.includes(name.split(':')[0])) throw new TypeError(`no pane ${name}`)
   add(panes, name, draw)
 }
 
@@ -46,5 +50,7 @@ export const refused = (error, opening = false) => answer?.(error, opening) ?? f
 
 export const startAll = port => { for (const run of starts) run(port) }
 export const pane = name => panes.get(name)
+/** What the panes of a folder draw: its own one first, then the general one. Nothing if no card draws here yet. */
+export const drawPane = (name, { folder, query }) => !query && pane(`${name}:${folder}`)?.() || pane(name)?.()
 export const actionFor = name => actions.get(name)
 export const formFor = id => forms.get(id)

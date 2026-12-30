@@ -1,5 +1,12 @@
 // The fake server and the portraits of its sample people. The real core takes this file's place.
-import { createFake } from '../fake/fake.js'
+import { createFake as server } from '../fake/fake.js'
+import { sample, sampleDraft } from '../fake/sample.js'
+import { firstDrafts } from '../mail/write/outbox.js'
+import { draftOf } from '../mail/write/letter.js'
+
+firstDrafts.push({ ...draftOf(sampleDraft), people: sampleDraft.to, updated: Date.UTC(2026, 3, 1, 12) / 1000 })
+// A letter waits by the clock of this device, so the fake server begins with the same time.
+const createFake = () => server({ data: { ...sample(), now: Math.floor(Date.now() / 1000) } })
 
 /** The port of an app that is signed in. */
 export const openApp = () => createFake().port
