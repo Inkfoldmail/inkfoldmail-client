@@ -21,7 +21,7 @@ let port, outbox
 let writing = null
 /** In each folder the id of the letter that is open beside the list. */
 let picked = {}
-/** Names by address, from the letters that the member answered. */
+/** Names by address, from the first drafts and the letters that the member answered. */
 let names = new Map()
 let limits = LIMITS
 let drawn = 0
@@ -32,7 +32,7 @@ export function open(given, drafts = []) {
   outbox = createOutbox(port, drafts)
   writing = null
   picked = {}
-  names = new Map()
+  names = new Map(drafts.flatMap(d => d.people ?? []).map(p => [p.address, p.name]))
   count()
 }
 

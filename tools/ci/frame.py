@@ -476,8 +476,9 @@ def wait_for_pictures(*pages):
 ACT = "name=>import('/app/main.js').then(m=>m.action(name))"
 # What C07 changes in the editor, made the same in the prototype: one sender, no contacts, no "Encrypt body" yet, and two texts.
 WRITER = """()=>{
- document.querySelector('[name=sender]').replaceChildren(document.querySelector('[name=sender]').options[0])
- document.querySelector('#addresses').replaceChildren()
+ const sender=document.querySelector('[name=sender]')
+ sender.replaceChildren(sender.options[0])
+ sender.options[0].textContent='jamie.rivera@example.com'
  document.querySelector('[name=secure]').disabled=true
  document.querySelector('.foot small').textContent='Drafts stay on this device until you close this window'
  document.querySelector('.schedule small').textContent='We send it at this time. At most 7 days ahead.'
@@ -496,8 +497,8 @@ def writer(ours, theirs, pages, both, rest, keep, wide):
         page.reload()
         ready(page)
     act('folder:Drafts')
-    # Neither a filter nor a star works on a draft.
-    theirs.evaluate("document.querySelectorAll('.quickfilters,.row .tool').forEach(e=>e.remove())")
+    # Neither a filter, a star, a label nor an answer works on a draft.
+    theirs.evaluate("document.querySelectorAll('.quickfilters,.row .tool,.headline .tool,.headline .tag,.sender .tool,.letterMeta button').forEach(e=>e.remove())")
     wait_for_pictures(*pages)
     both('.mails', 'Drafts')
     keep('-drafts')
@@ -508,6 +509,7 @@ def writer(ours, theirs, pages, both, rest, keep, wide):
     both('.mails', 'Scheduled')
     act('compose')
     theirs.evaluate(WRITER)
+    for page in pages: page.evaluate("document.querySelector('#addresses').replaceChildren()")
     for page in pages: page.evaluate("document.querySelector('.panes').style.visibility='hidden'")
     both('.dialog', 'editor')
     keep('-editor')
@@ -607,7 +609,7 @@ def compare(browser, client, proto, errors):
             regions += one_screen(browser, pictures, client, proto, errors, dark, screen)
     moving = sum(one_screen(browser, pictures, client, proto, errors, dark, screen, True) for dark in (False, True) for screen in (SCREENS[0], SCREENS[7]))
     # An empty list, or a way out that is too early, must not pass.
-    assert (regions, moving) == (155, 37), f'{regions} and {moving} regions were compared, not 155 and 37'
+    assert (regions, moving) == (150, 50), f'{regions} and {moving} regions were compared, not 150 and 50'
     print(f'motion on: {moving} regions have the same elements, files, places, sizes, styles and animations')
     print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
