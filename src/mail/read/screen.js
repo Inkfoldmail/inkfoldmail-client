@@ -76,7 +76,10 @@ async function markSeen(mine) {
   if (!Object.hasOwn(updated, mine.id) || open !== mine) return
   mine.letter = { ...mine.letter, keywords: { ...mine.letter.keywords, $seen: true } }
   // `main.js` starts the client after the cards are loaded, so it is asked for when it is needed.
-  await (await import('../../app/main.js')).loadNavigation(port)
+  const { loadNavigation } = await import('../../app/main.js'), focused = document.activeElement?.dataset.do
+  await loadNavigation(port)
+  // It drew the whole window again, so the button with the focus is a new one.
+  if (focused && document.activeElement === document.body) [...document.querySelectorAll('#app button')].find(el => el.dataset.do === focused)?.focus({ preventScroll: true })
 }
 
 async function loadPictures(mine) {

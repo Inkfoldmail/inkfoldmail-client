@@ -50,13 +50,11 @@ export async function action(command) {
   if (dialogOpen()) return
   render()
   // Drawing again made new buttons: the one that the member used, or the one that opened its dialog, has the focus again.
-  focusAgain(focused, opener)
-}
-
-function focusAgain(...names) {
-  if (document.activeElement !== document.body) return
-  const buttons = [...document.querySelectorAll('#app button,#chooser button')]
-  names.map(name => buttons.find(el => el.dataset.do === name)).find(Boolean)?.focus({ preventScroll: true })
+  if (document.activeElement === document.body) {
+    const buttons = [...document.querySelectorAll('#app button,#chooser button')]
+    const same = buttons.find(el => el.dataset.do === focused) ?? buttons.find(el => el.dataset.do === opener)
+    same?.focus({ preventScroll: true })
+  }
 }
 
 function listen() {
@@ -124,9 +122,7 @@ export async function loadNavigation(port) {
     me, mailboxes: list.sort((a, b) => a.sort - b.sort || (a.id < b.id ? -1 : 1)),
     counts: { ...state.counts, Inbox: unread?.total ?? 0 },
   })
-  const focused = document.activeElement?.dataset?.do
   render()
-  if (focused) focusAgain(focused)
 }
 
 /**

@@ -501,15 +501,28 @@ def letters(browser, origin, proto, pictures, errors):
     """The states of a letter, its files and the keyboard; and the letter beside the prototype's."""
     page = client(browser, origin)
     watch(page, origin, errors)
-    show = lambda letter: page.evaluate(READ, page.evaluate(DELIVER, letter))
+    def show(letter):
+        id = page.evaluate(DELIVER, letter)
+        page.evaluate(READ, id)
+        return id
+    where = "async id=>Object.keys((await window.fake.port.encryptedEmailGet({ids:[id]})).list[0].mailboxIds).join()"
+    inbox = page.evaluate("window.fake.port.mailboxGet({ids:null}).then(a=>a.list.find(b=>b.role==='inbox').id)")
     text = lambda: page.inner_text('.reader')
     file = [{'name': 'page.html', 'type': 'text/html', 'text': '<script>alert(1)</script>'}]
     for outcome, words in (('good', 'Reply'), ('cannotCheck', 'cannot check the letter now'), ('bodyFails', 'failed its check'), ('listFails', 'failed its check'), ('notVerified', 'Not verified')):
-        show({'text': 'The secret text', 'outcome': outcome, 'attachments': file})
+        id = show({'text': 'The secret text', 'outcome': outcome, 'attachments': file})
         page.wait_for_selector(f'.reader:has-text("{words}")')
         page.wait_for_timeout(100)
         assert ('The secret text' in text()) == (outcome in ('good', 'notVerified')), outcome
-        if shots: page.screenshot(path=shots / f'letter-{outcome}.png')
+        assert page.evaluate(where, id) == inbox, f'{outcome}: the letter was moved'
+        if not shots: continue
+        for width, height in ((1280, 800), (360, 780)):
+            page.set_viewport_size({'width': width, 'height': height})
+            for theme in ('light', 'dark'):
+                page.wait_for_timeout(200)
+                page.screenshot(path=shots / f'letter-{outcome}-{width}-{theme}.png')
+                page.evaluate("import('/app/main.js').then(m=>m.action('theme'))")
+        page.set_viewport_size({'width': 1280, 'height': 800})
     # A file is saved under its name and never opened.
     show({'text': 'A file', 'attachments': file})
     page.wait_for_selector('[data-do="download:1"]')
@@ -558,7 +571,13 @@ def letters(browser, origin, proto, pictures, errors):
     page.keyboard.press('Enter')
     page.keyboard.press('Tab')
     assert page.evaluate("document.activeElement.href") == 'https://shop.example/tea'
-    if shots: page.screenshot(path=shots / 'letter-html-360.png')
+    if shots:
+        for width, height in ((360, 780), (1280, 800)):
+            page.set_viewport_size({'width': width, 'height': height})
+            for theme in ('light', 'dark'):
+                page.wait_for_timeout(300)
+                page.screenshot(path=shots / f'letter-html-{width}-{theme}.png')
+                page.evaluate("import('/app/main.js').then(m=>m.action('theme'))")
     page.context.close()
 
     regions = 0
@@ -588,7 +607,9 @@ def letters(browser, origin, proto, pictures, errors):
                     page.evaluate('document.activeElement.blur()')
                     wait_for_pictures(page)
                 if shots: ours.screenshot(path=shots / f'letter-{index}-{width}-{"dark" if dark else "light"}.png')
-                # The photo's own pixels are left out: the prototype beside itself had about 3,000 of them off by 1. Place, size and style count.
+                # The photo's own pixels are left out; its place, size and style count. Measured in 8 comparisons (Chromium 160): ours is equal to
+                # itself and to the same file from our host; the prototype differs from itself in 33 pixels by 1 at 1440 px; and once the two
+                # differed in 27,299 pixels by up to 21 at 360 px.
                 ours.evaluate("document.querySelectorAll('.reader .files').forEach(e=>e.remove())")  # our chip to save the photo
                 for page in pages: page.evaluate("document.querySelectorAll('.kyoto img').forEach(e=>e.style.visibility='hidden')")
                 for region in ('.utilities', '.headline', '.sender', '.deliveryMeta', '.copy', '.replies'):
