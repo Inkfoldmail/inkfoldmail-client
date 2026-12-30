@@ -28,3 +28,20 @@ export function change(patch) {
   for (const key of Object.keys(patch)) if (!Object.hasOwn(state, key)) throw new TypeError(`no ${key} in the state`)
   state = Object.freeze({ ...state, ...patch })
 }
+
+const first = state, looks = ['platform', 'day', 'friend', 'dark', 'large', 'dense', 'handwriting', 'flights'], forgetters = []
+
+/** A card drops here what it holds of the member outside of `state`: letters, people, sockets. It runs when the session has ended. */
+export const onForget = run => forgetters.push(run)
+
+/** Goes up when the session has ended. An answer to a call from before belongs to nobody: compare, and drop it. */
+export let visit = 0
+
+/** The session has ended: only the looks stay. Every card is told, also after one that throws; the first error is reported afterwards. */
+export function forget() {
+  visit++
+  change(Object.fromEntries(Object.entries(first).filter(([key]) => !looks.includes(key))))
+  const errors = []
+  for (const run of forgetters) try { run() } catch (e) { errors.push(e) }
+  if (errors.length) queueMicrotask(() => { throw errors[0] })
+}
