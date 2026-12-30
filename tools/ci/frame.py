@@ -544,7 +544,8 @@ STILL = """async()=>{
  for(const e of document.querySelectorAll('.dialog :is(input,textarea,select)'))e.style.caretColor='transparent'
  await document.fonts.ready
  await Promise.all([...document.images].map(i=>i.decode().catch(()=>{})))
- await Promise.all(document.getAnimations().map(a=>a.finished))
+ const ends=a=>a.playState==='running'&&a.effect.getComputedTiming().endTime<Infinity
+ await Promise.all(document.getAnimations().filter(ends).map(a=>a.finished.catch(()=>{})))
 }"""
 
 
