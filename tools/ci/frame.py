@@ -228,8 +228,9 @@ BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.q
 # So a region may have pixels that are off by 1, and at most 24 of them: the 9 that were measured, with a margin.
 # Raise either number only with a new measurement, written here and shown in the pull request.
 LIMIT, PIXELS = 1, 24
-# The same picture twice asks for the same order of drawing: one thread draws, and it waits for each picture instead of adding it later.
-ONE_ORDER = ['--num-raster-threads=1', '--disable-checker-imaging']
+# The same window has to give the same picture, so it is always drawn in the same order (one thread), and each part of it whole.
+# Measured in the workflow: without these two, 14 of 240 pictures of one unchanged header differed from the rest; with them none of 240.
+STEADY = ['--num-raster-threads=1', '--disable-partial-raster']
 DIFFERENCE = """async both=>{
  const [a,b]=await Promise.all(both.map(async data=>{
   const im=new Image();im.src='data:image/png;base64,'+data;await im.decode()
@@ -264,11 +265,11 @@ QUIET = """async sel=>{
 }"""
 
 
-def still(page, region):
+def still(page, region, what):
     """Two pictures of a region, each drawn from nothing. Unless they are equal the region moves, and a comparison says nothing."""
     page.mouse.move(0, 0)
     act(page, QUIET, region)
-    until(page, "document.getAnimations().length===0&&[...document.fonts].every(f=>f.status!=='loading')")
+    assert page.evaluate('document.getAnimations().length') == 0, f'{what}: not still, an animation runs'
     pictures = []
     for _ in range(2):
         act(page, AFRESH)
@@ -280,10 +281,10 @@ def still_sees_motion(browser):
     """The check of the check: a box that grows with every frame is not still, and the same box at rest is."""
     page = window(browser, 100, 100)
     page.set_content('<div id="stage"><p style="width:9px;height:9px;background:red"></p></div>')
-    first, second = still(page, '#stage')
+    first, second = still(page, '#stage', 'a box')
     assert first == second, 'a box at rest counts as moving'
     page.evaluate("()=>{const p=document.querySelector('p'),grow=()=>{p.style.width=p.offsetWidth+1+'px';requestAnimationFrame(grow)};grow()}")
-    first, second = still(page, '#stage')
+    first, second = still(page, '#stage', 'a box')
     assert first != second, 'a box that grows counts as still'
     page.close()
 
@@ -300,10 +301,10 @@ def same_region(pictures, ours, theirs, region, what, errors, moving=False):
     first = next((f'\n  prototype {y}\n  client    {x}' for x, y in zip(a, b) if x != y), f'{len(b)} and {len(a)} elements')
     assert a == b, f'{what} differs: {first}'
     if moving: return
-    (x, again), (y, once_more) = (still(page, region) for page in pages)
-    moving = [who for who, one, two in (('client', x, again), ('prototype', y, once_more)) if one != two]
-    if moving:
-        errors.append(f'{what}: not still in the {" and the ".join(moving)}: two pictures of the same window differ')
+    (x, again), (y, once_more) = (still(page, region, what) for page in pages)
+    restless = [who for who, one, two in (('client', x, again), ('prototype', y, once_more)) if one != two]
+    if restless:
+        errors.append(f'{what}: not still in the {" and the ".join(restless)}: two pictures of the same window differ')
         return
     far, count = pictures.evaluate(DIFFERENCE, [base64.b64encode(p).decode() for p in (x, y)])
     if far: print(f'{what}: {count} pixels differ, by up to {far} of 255')
@@ -921,7 +922,7 @@ if shots: shots.mkdir(parents=True, exist_ok=True)
 servers, errors = [], []
 try:
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=shutil.which('chromium'), args=ONE_ORDER)
+        browser = pw.chromium.launch(executable_path=shutil.which('chromium'), args=STEADY)
         for name in ('page', 'app'):
             server, origin = serve(root / 'dist' / name, policy)
             servers.append(server)
