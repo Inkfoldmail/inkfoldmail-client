@@ -1,4 +1,4 @@
-// Helpers of the tests, and the account that the examples of `ui-endpoints.md` describe.
+// For the tests only (it needs Node): helpers, and the account that the examples of `ui-endpoints.md` describe.
 import assert from 'node:assert/strict'
 
 export const DONE = { done: true }
@@ -18,7 +18,7 @@ export async function refused(promise, type) {
 
 const alice = { name: 'Alice', address: 'alice@example.org' }
 
-/** `m1` and `m2` at `s2`; the letters `e7Q` and `e8` at `s4K2`; one device. */
+/** `m1` and `m2` at `s2`; the letters `e8` and `e7Q` at `s4K2`; one device. */
 export const exampleData = () => ({
   now: 1778803200,
   username: 'alice',
@@ -26,7 +26,7 @@ export const exampleData = () => ({
   me: alice,
   mailboxes: [{ role: 'inbox', name: 'Inbox', sort: 0 }, { role: 'junk', name: 'Spam', sort: 1 }],
   letterState: 4738,
-  letters: [250, 264].map(n => ({
+  letters: [8, 250].map(n => ({
     n, mailboxes: [1], keywords: ['$seen'], receivedHour: 494112, sizeBucket: 2,
     from: { name: 'Bob', address: 'bob@example.com' }, to: [alice], subject: 'Hello', date: 1778803200, text: 'Hello Alice.',
   })),

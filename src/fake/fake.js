@@ -44,10 +44,10 @@ export function createFake({ data = sample(), invited = false } = {}) {
     devices: new Map(invited ? [] : data.devices.map(d => [d.id, { revoked: false, ...d }])),
     /** every app that has a port, registered or not */
     apps: [],
-    closeSocket(app) {
+    closeSocket(app, code = 1008) {
       const socket = app.socket
       app.socket = null
-      socket?.onClose?.({ code: 1008 })
+      socket?.onClose?.({ code })
     },
     signOut(app) {
       app.signedIn = false
@@ -172,8 +172,11 @@ export function createFake({ data = sample(), invited = false } = {}) {
       world.now += seconds
       parts.sending.release()
     },
-    /** No connection: every call is `notKnown` and did not run. */
-    offline(on) { offline = on },
+    /** No connection: every call is `notKnown` and did not run, and open sockets break. */
+    offline(on) {
+      offline = on
+      if (on) for (const app of world.apps) world.closeSocket(app, 1006)
+    },
     suspend(on) {
       if (world.state === 'invited') throw new TypeError('there is no account yet')
       world.state = on ? 'suspended' : 'active'

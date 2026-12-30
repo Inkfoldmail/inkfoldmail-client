@@ -126,11 +126,11 @@ test('encryptedEmailQuery filters, sorts and pages', async () => {
 test('encryptedEmailSet: the example', async () => {
   const { port } = example(d => d.mailboxes.push({ role: null, name: 'Label' }))
   const answer = await port.encryptedEmailSet({
-    update: { e7Q: { 'keywords/$flagged': true, 'mailboxIds/m1': null, 'mailboxIds/m3': true } }, destroy: ['e88', 'e9'],
+    update: { e7Q: { 'keywords/$flagged': true, 'mailboxIds/m1': null, 'mailboxIds/m3': true } }, destroy: ['e8', 'e9'],
   })
   assert.deepEqual(answer, {
     oldState: 's4K2', newState: 's4K3', updated: { e7Q: null }, notUpdated: {},
-    destroyed: [], notDestroyed: { e88: { type: 'forbidden' }, e9: { type: 'notFound' } },
+    destroyed: [], notDestroyed: { e8: { type: 'forbidden' }, e9: { type: 'notFound' } },
   })
   const { mailboxIds, keywords } = await letter(port, 'e7Q')
   assert.deepEqual([mailboxIds, keywords], [{ m3: true }, { $seen: true, $flagged: true }])
@@ -139,8 +139,8 @@ test('encryptedEmailSet: the example', async () => {
 test('encryptedEmailSet: each error of an update, and the state', async () => {
   const { port } = example()
   const boxes = { type: 'invalidProperties', properties: ['mailboxIds'] }
-  const answer = await port.encryptedEmailSet({ update: { e7Q: { 'mailboxIds/m1': null }, e88: { 'mailboxIds/m77': true }, e9: {} } })
-  assert.deepEqual(answer.notUpdated, { e7Q: boxes, e88: boxes, e9: { type: 'notFound' } })
+  const answer = await port.encryptedEmailSet({ update: { e7Q: { 'mailboxIds/m1': null }, e8: { 'mailboxIds/m77': true }, e9: {} } })
+  assert.deepEqual(answer.notUpdated, { e7Q: boxes, e8: boxes, e9: { type: 'notFound' } })
   assert.equal(answer.newState, 's4K2')
   assert.deepEqual((await port.encryptedEmailSet({ update: { e7Q: {} }, destroy: ['e7Q'] })).notUpdated, { e7Q: { type: 'willDestroy' } })
   await refused(port.encryptedEmailSet({ ifInState: 's4K1', update: { e7Q: { 'keywords/$seen': null } } }), 'stateMismatch')
@@ -155,11 +155,10 @@ test('encryptedEmailChanges: the form of the example, page by page', async () =>
   assert.deepEqual(await port.encryptedEmailChanges({ sinceState: 's4K0', maxChanges: 100 }),
     { oldState: 's4K0', newState: 's4K2', hasMoreChanges: false, created: [], updated: ['e7Q'], destroyed: [] })
   const first = await port.encryptedEmailChanges({ sinceState: 's0', maxChanges: 1 })
-  assert.deepEqual([first.created, first.hasMoreChanges], [['e7Q'], true])
-  const second = await port.encryptedEmailChanges({ sinceState: first.newState, maxChanges: 1 })
-  assert.deepEqual([second.created, second.hasMoreChanges], [['e88'], true])
-  const last = await port.encryptedEmailChanges({ sinceState: second.newState })
-  assert.deepEqual([last.updated, last.hasMoreChanges, last.newState], [['e7Q'], false, 's4K2'])
+  assert.deepEqual([first.created, first.hasMoreChanges], [['e8'], true])
+  // e7Q was made and then changed twice since that state: it is `created`, and in one list only
+  assert.deepEqual(await port.encryptedEmailChanges({ sinceState: first.newState, maxChanges: 1 }),
+    { oldState: 's8', newState: 's4K2', hasMoreChanges: false, created: ['e7Q'], updated: [], destroyed: [] })
   await refused(port.encryptedEmailChanges({ sinceState: 's4K3' }), 'cannotCalculateChanges')
   await refused(port.encryptedEmailChanges({ sinceState: 's0', maxChanges: 0 }), 'invalidArguments')
 })
@@ -358,4 +357,25 @@ test('the photo of the first letter is there when the page hands it in', async (
   assert.deepEqual([open.attachments[0].name, open.sizeBucket], ['kyoto.webp', 1])
   assert.equal((await fake.port.attachmentGet({ id: 'eE', attachmentId: '1' })).length, 5000)
   assert.deepEqual(await fake.port.logout(), DONE)
+})
+
+test('changes page by page give every sample letter once', async () => {
+  const { port } = createFake()
+  const seen = []
+  let state = 's0', page
+  do {
+    page = await port.encryptedEmailChanges({ sinceState: state, maxChanges: 5 })
+    seen.push(...page.created)
+    state = page.newState
+  } while (page.hasMoreChanges)
+  assert.deepEqual(seen, ['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'eA', 'eB', 'eC', 'eD', 'eE'])
+})
+
+test('a broken connection closes the socket with another code than the server\'s', async () => {
+  const fake = createFake()
+  const heard = [], codes = []
+  await fake.port.newsOpen({ dataTypes: null, onChange: c => heard.push(c), onClose: e => codes.push(e.code) })
+  fake.offline(true)
+  deliver(fake)
+  assert.deepEqual([heard.length, codes], [1, [1006]])
 })

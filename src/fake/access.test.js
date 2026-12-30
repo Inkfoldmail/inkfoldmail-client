@@ -387,3 +387,12 @@ test('revoke has 0 to 16 ids, none twice, and leaves room for the new device', a
   await refused(next.recoveryDevice({ ...NEW, revoke: [] }), 'tooManyDevices')
   assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: ids }), DONE)
 })
+
+test('an invite changes nothing in an account that exists', async () => {
+  const fake = createFake()
+  const stranger = fake.device()
+  await refused(stranger.enrolAccount({ words: await toWords(fake, stranger), ...NEW }), 'inviteUsed')
+  await refused(stranger.enrolActivate(), 'keyNotAccepted')
+  assert.equal(fake.password, 'sample password')
+  assert.equal((await devices(fake.port)).length, 3)
+})

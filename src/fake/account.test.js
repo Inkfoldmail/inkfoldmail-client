@@ -5,7 +5,7 @@ import { exampleData, refused, DONE } from './testing.js'
 
 const login = (fake, port = fake.port) => port.login({ password: fake.password })
 
-test('sessionGet gives the Session of ui-endpoints 7.1', async () => {
+test('sessionGet gives the Session of ui-endpoints 7.1, without the capability of administration', async () => {
   const { port } = createFake({ data: exampleData() })
   const account = '00010203-0405-0607-0809-0a0b0c0d0e0f'
   assert.deepEqual(await port.sessionGet({}), {

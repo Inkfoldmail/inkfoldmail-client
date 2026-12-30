@@ -157,9 +157,31 @@ export class PortError extends Error {
  */
 
 /**
+ * The answer to a `…Set`. Entries succeed or fail one by one, so read the `not…` maps. It has the members of the arguments that the call
+ * knows, empty where nothing happened, and `oldState` and `newState` for mailboxes and letters only.
+ * @typedef {object} SetAnswer
+ * @property {string} [oldState]
+ * @property {string} [newState]
+ * @property {Record<string, object>} [created] by the caller's key: `id` and what the server set
+ * @property {Record<string, SetError>} [notCreated]
+ * @property {Record<string, null>} updated
+ * @property {Record<string, SetError>} notUpdated
+ * @property {string[]} [destroyed]
+ * @property {Record<string, SetError>} [notDestroyed]
+ */
+
+/**
+ * @typedef {object} Session the members that a screen needs; there are more, and unknown ones are to be ignored
+ * @property {Record<string, object>} capabilities what this server serves. Hide the screens of what is missing
+ * @property {Record<string, {name: string, isPersonal: boolean, isReadOnly: boolean, accountCapabilities: Record<string, object>}>} accounts
+ * @property {string} username
+ * @property {string} state
+ */
+
+/**
  * @typedef {object} Port
  *
- * @property {() => Promise<object>} sessionGet the server's Session object as it is. Ignore members that you do not know
+ * @property {() => Promise<Session>} sessionGet the server's Session object as it is
  * @property {(a: {password: string}) => Promise<Done>} login
  * @property {(a: {newPassword: string}) => Promise<Done>} passwordSet needs a login of the last 15 minutes: `passwordLoginNeeded`
  * @property {() => Promise<Done>} logout after any error the logout has not happened, or is not known: try again
@@ -167,25 +189,25 @@ export class PortError extends Error {
  * @property {(a: {ids: string[]|null}) => Promise<{state: string, list: Mailbox[], notFound: string[]}>} mailboxGet
  * @property {(a: {sinceState: string, maxChanges?: number|null}) => Promise<Changes>} mailboxChanges
  * @property {(a: {ifInState?: string|null, create?: Record<string, {name: string, role?: Role|null, parentId?: string|null, sort?: number}>,
- *   update?: Record<string, {name?: string, parentId?: string|null, sort?: number}>, destroy?: string[]}) => Promise<object>} mailboxSet
+ *   update?: Record<string, {name?: string, parentId?: string|null, sort?: number}>, destroy?: string[]}) => Promise<SetAnswer>} mailboxSet
  *
  * @property {(a: {filter?: {inMailbox?: string, hasKeyword?: Keyword, notKeyword?: Keyword, afterHour?: number, beforeHour?: number}|null,
  *   sort?: [{property: 'receivedHour', isAscending: boolean}]|null, position?: number, limit?: number|null, calculateTotal?: boolean})
  *   => Promise<{queryState: string, canCalculateChanges: false, position: number, ids: string[], total?: number, limit?: number}>} encryptedEmailQuery
  * @property {(a: {ids: string[]}) => Promise<{state: string, list: Letter[], notFound: string[]}>} encryptedEmailGet
  * @property {(a: {sinceState: string, maxChanges?: number|null}) => Promise<Changes>} encryptedEmailChanges
- * @property {(a: {ifInState?: string|null, update?: Record<string, Record<string, true|null>>, destroy?: string[]}) => Promise<object>} encryptedEmailSet
+ * @property {(a: {ifInState?: string|null, update?: Record<string, Record<string, true|null>>, destroy?: string[]}) => Promise<SetAnswer>} encryptedEmailSet
  *   patch keys: `keywords/<keyword>` and `mailboxIds/<id>`. Every destroy is `forbidden` for now
  * @property {(a: {id: string}) => Promise<Letter & LetterBody>} letterOpen downloads the body, checks it and opens it
  * @property {(a: {id: string, attachmentId: string}) => Promise<Uint8Array>} attachmentGet only of a letter that is `checked`
  *
  * @property {(a: {create?: Record<string, {id: string, letter: Outgoing, holdUntil?: number|null}>,
- *   update?: Record<string, {state: 'canceled'}>}) => Promise<object>} emailSubmissionSet seals, uploads and submits.
+ *   update?: Record<string, {state: 'canceled'}>}) => Promise<SetAnswer>} emailSubmissionSet seals, uploads and submits.
  *   The caller draws `id`, 32 hexadecimal digits. After `notKnown` repeat the same call with the same `id`
  * @property {(a: {ids: string[]|null}) => Promise<{list: Submission[], notFound: string[]}>} emailSubmissionGet
  *
  * @property {(a: {ids: string[]|null}) => Promise<{list: Device[], notFound: string[]}>} deviceGet
- * @property {(a: {update: Record<string, {name: string|null}>}) => Promise<object>} deviceSet
+ * @property {(a: {update: Record<string, {name: string|null}>}) => Promise<SetAnswer>} deviceSet
  * @property {(a: {ids: string[]}) => Promise<{revoked: string[], notRevoked: Record<string, SetError>}>} deviceRevoke 1 to 16 ids
  *
  * @property {(a: {dataTypes: string[]|null, onChange: (changed: {Mailbox?: string, EncryptedEmail?: string}) => void,

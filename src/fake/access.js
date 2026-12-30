@@ -41,8 +41,9 @@ const sheetShape = object({
 })
 
 export function access(world, door) {
+  const invited = world.state === 'invited'
   const SHEET = { address: world.address, spki: SPKI, installId: INSTALL, accountId: world.account }
-  const invite = { expires: world.now + LIMITS.inviteSeconds, withdrawn: false, used: null }
+  const invite = { expires: world.now + LIMITS.inviteSeconds, withdrawn: false, used: invited ? null : { app: null } }
   const links = new Map()
   let phrase = 1, seed = 1
   world.words = PHRASES[0]
@@ -266,7 +267,7 @@ export function access(world, door) {
     functions,
     revoke,
     controls: {
-      /** The text of the invite, the example of SCR-101. It is of use only after `createFake({ invited: true })`. */
+      /** The text of the invite, the example of SCR-101. It is used already unless `createFake({ invited: true })` made the fake. */
       invite: `inkfoldmail://enrol?v=1&h=${HOST}&port=${PORT}&mode=tailnet&spki=${SPKI}&iid=${IID}&inst=${INSTALL}&acc=${ACC}&ck=${ROSTER}&s=${INVITE_SECRET}`,
       sheet: { ...SHEET },
       withdrawInvite() { invite.withdrawn = true },

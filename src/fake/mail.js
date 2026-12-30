@@ -22,7 +22,7 @@ const OUTCOMES = {
 /** What a type has, and its numbered changes. The number of the change that made an object is its id (SCR-038). */
 function table(items, last = 0) {
   const rows = new Map(items.map(item => [item.n, item]))
-  const changes = [...rows.keys()].map(n => ({ n, id: n, kind: 'created' }))
+  const changes = [...rows.keys()].sort((a, b) => a - b).map(n => ({ n, id: n, kind: 'created' }))
   let state = Math.max(last, 0, ...rows.keys())
   return {
     rows,
