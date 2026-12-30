@@ -2,7 +2,7 @@
 
 Web and native clients for inkfoldmail, a zero-access mail server.
 
-**No mail works yet.** There is a frame without screens, on a pretend server with sample data. The plan is
+**No mail works yet.** There is a frame with the lists of letters, on a pretend server with sample data. The plan is
 [docs/plan.md](docs/plan.md). It starts with a summary in plain words.
 
 To look at the frame: `npm run build`, then `python3 -m http.server 8000 --bind 127.0.0.1 -d dist/page`, and open

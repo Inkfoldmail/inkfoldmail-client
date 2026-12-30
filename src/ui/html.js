@@ -4,7 +4,7 @@
  */
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
-const ADDRESSES = ['href', 'xlink:href', 'src', 'poster', 'action', 'formaction']
+const ADDRESSES = ['href', 'xlink:href', 'src', 'poster', 'action', 'formaction', 'srcset', 'data', 'ping', 'background']
 
 /** Markup that this file built. The private field is the mark: no text, and no object that data can bring, has it. */
 class Markup {
@@ -36,17 +36,18 @@ class Checked {
 
 /** Joins the parts and follows where each value stands: between tags (`text`), inside one (`tag`), or inside quotes (the quote). */
 function join(strings, values, start) {
-  let out = '', place = start, name = '', from = 0
+  let out = '', place = start, name = '', from = 0, open = 0 // `open`: where the tag, or the part of it after its last quote, begins
   const read = part => {
     for (const c of part) {
-      if (place === 'text') { if (c === '<') place = 'tag' }
-      else if (place !== 'tag') { if (c === place) place = 'tag' }
+      if (place === 'text') { if (c === '<') { place = 'tag'; open = out.length } }
+      else if (place !== 'tag') { if (c === place) { place = 'tag'; open = out.length + 1 } }
       else if (c === '>') {
         if (start === 'tag') throw new TypeError('attributes cannot end their tag')
         place = 'text'
       } else if (c === '"' || c === "'") {
         place = c
-        name = /([^\s"'<>/=]+)\s*=\s*$/.exec(out.slice(-80))?.[1].toLowerCase() ?? ''
+        name = /(?:^|(?:^|[^\s=])\s+)([^\s"'<>/=]+)\s*=\s*$/.exec(out.slice(open))?.[1].toLowerCase()
+        if (!name) throw new TypeError('a quote in a tag begins the value of an attribute')
         from = out.length + 1
       }
       out += c
@@ -54,14 +55,25 @@ function join(strings, values, start) {
   }
   const quoted = value => {
     if (Markup.is(value)) throw new TypeError(`${name} takes a value, not markup`)
+    // `srcdoc` is a whole page. C06 brings the one kind of value that it may take.
+    if (name === 'style' || name === 'srcdoc' || name.startsWith('on')) throw new TypeError(`${name} takes no value`)
     if (ADDRESSES.includes(name) && !(Checked.is(value, 'address') && out.length === from)) throw new TypeError(`${name} takes one whole address() and no plain value`)
     if (name === 'data-style' && !Number.isFinite(value) && !Checked.is(value, 'color')) throw new TypeError('data-style takes numbers and color()')
+  }
+  // Only whole attributes: after a space that does not follow a `=`, and from a name on. So no name is spread over two pieces.
+  const attributes = text => {
+    if (!text) return
+    if (!(start === 'tag' && out === '') && !/[^\s=]\s+$/.test(out)) throw new TypeError('attributes stand after a space')
+    if (!/^[a-z]/i.test(text)) throw new TypeError('attributes begin with a name')
+    const quote = Math.max(text.lastIndexOf('"'), text.lastIndexOf("'"))
+    if (quote >= 0) open = out.length + quote + 1
+    out += text
   }
   const show = value => {
     if (Array.isArray(value)) return value.forEach(show)
     if (place !== 'text' && place !== 'tag') quoted(value)
     if (value == null || typeof value === 'boolean' || value === '') return
-    if (Markup.is(value)) out += place === 'tag' ? value.attributes() : value
+    if (Markup.is(value)) { if (place === 'tag') attributes(value.attributes()); else out += value }
     else if (place === 'tag') throw new TypeError('a value inside a tag needs quotes')
     else out += String(value).replace(/[&<>"']/g, c => ESCAPES[c])
   }
@@ -76,7 +88,8 @@ function join(strings, values, start) {
 /**
  * Builds HTML: html`<b title="${tip}">${text}</b>`. Every value is escaped, except markup from this function and lists, which are
  * taken entry by entry. A value stands between tags or inside quotes. In a tag and outside quotes only attributes from this function
- * may stand: html`<input ${html`required`}>`. An address (`href`, `src` and the like) takes only what `address` returned.
+ * may stand, after a space: html`<input ${html`required`}>`. An address (`href`, `src` and the like) takes only what `address` returned;
+ * `style`, `srcdoc` and `on…` take no value.
  * Write `data-style="…"` for `style="…"`, which the page's policy blocks; `put` and `swap` set it. It takes numbers and `color`.
  * What does not fit is a `TypeError`.
  */
