@@ -167,6 +167,7 @@ texts are proposals.
 | Letter header (C06) | "Personal", the name of a demo account | One client has one account | The member's own address |
 | "Message security" (C06) | "Example protocol results · No live server check." | It would be untrue where the result is real | "Recorded by your own mail server when the letter arrived.", or what is known instead |
 | A letter that is not checked, not verified, failed or not there (C06) | Nothing: the prototype checks nothing | Number 7 of the designer's list | "Not checked yet", "Not verified", "This letter failed its check", "This letter could not be opened", each with one sentence |
+| Sender (C06) | Only the name | A name can look like another address | The address under it; "Sender not verified" where SPF, DKIM and DMARC all did not pass (the CTO's working reading, for the CPO) |
 | HTML mail (C06) | Nothing: the prototype has none | Pictures from the web and links need a word | "2 pictures from the web are not loaded: the sender would see that you read this letter.", "Links in this letter" |
 | Sign in (C08) | A row with the server, a field "Mailbox name", "Demo password", "Explore the sample inbox" | The port's `login` takes only a password, and signed out it gives no name or server; demo words | Only "Password". The two rows can come back as fixed text once the port gives them |
 | Sign in on the page (C08) | The form | The page's login is C16's | "Not built yet" |

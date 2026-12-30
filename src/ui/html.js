@@ -126,46 +126,83 @@ export function swap(el, markup) {
   el.replaceWith(box.content)
 }
 
-/** `address` for what a stranger wrote: the web and mail only, not our own files and nothing of this window. */
-export function link(text) {
-  const checked = address(String(text).trim())
-  return checked && /^(https?|mailto):/.test(checked) ? checked : null
-}
+/**
+ * `address` for what a stranger wrote: the web and mail only, not our own files and nothing of this window. It looks at the text as it
+ * stands: white space or a control sign before or in the scheme refuses it.
+ */
+export const link = text => /^(https?:\/\/|mailto:)/i.test(text) ? address(text) : null
 
 // The policy of the frame's own document. It comes on top of the page's, so it can only forbid more: our own host, too, gets no request.
 const LETTER_HEAD = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; base-uri 'none'; form-action 'none'"></head><body bgcolor="#ffffff" text="#19233d"><font face="sans-serif">`
+// What a cleaned letter can have. Everything else goes with its whole content, so a new element of the browsers is out until it is listed.
+const LETTER_ELEMENTS = ['a', 'abbr', 'address', 'article', 'aside', 'b', 'bdi', 'bdo', 'big', 'blockquote', 'br', 'caption', 'center', 'cite', 'code', 'col', 'colgroup',
+  'dd', 'del', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure', 'font', 'footer', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'i', 'ins', 'kbd', 'li',
+  'main', 'mark', 'nav', 'ol', 'p', 'pre', 'q', 's', 'samp', 'section', 'small', 'span', 'strike', 'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead',
+  'time', 'tr', 'tt', 'u', 'ul', 'var', 'wbr']
+/** Of these only the content stays: a newsletter can stand in a form as a whole. */
+const LETTER_WRAPPERS = ['button', 'fieldset', 'form', 'label', 'legend', 'map', 'picture']
 const LETTER_ATTRIBUTES = ['align', 'alt', 'border', 'cellpadding', 'cellspacing', 'colspan', 'dir', 'height', 'lang', 'nowrap', 'rowspan', 'size', 'start', 'title', 'valign', 'width']
-const LETTER_WITHOUT = 'script,style,link,meta,base,title,template,svg,math,iframe,frame,object,embed,audio,video,input,select,textarea'
+const LETTER_VOID = ['br', 'col', 'hr', 'img', 'wbr']
+const LETTER_PICTURE = /^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=\r\n]+$/i
+const LETTER_LINKS = 100
+
+const escaped = text => text.replace(/[&<>"']/g, c => ESCAPES[c])
+
+/**
+ * Writes a letter anew from its parsed tree. Nothing of the letter's own markup is copied: a tag is written here or it is not there, and
+ * every text and value is escaped. So it does not matter how a frame would have read the original.
+ * @param {Node} root the parsed `body`. The parser has scripts off, as the frame has
+ * @param {boolean} pictures whether pictures inside the letter (`data:`) are shown
+ */
+export function cleanLetter(root, pictures) {
+  const links = []
+  let text = '', blocked = 0, empty = true
+  const walk = node => {
+    if (node.nodeType === 3) {
+      if (node.data.trim()) empty = false
+      text += escaped(node.data)
+    }
+    if (node.nodeType !== 1) return
+    const name = node.localName, value = key => node.getAttribute(key) ?? ''
+    if (name === 'a' || name === 'area') {
+      const to = link(value('href')), title = (node.textContent.trim() || value('alt') || node.querySelector('img')?.getAttribute('alt') || '').replace(/\s+/g, ' ').slice(0, 200)
+      if (to && links.length < LETTER_LINKS && !links.some(l => String(l.to) === String(to) && l.text === title)) links.push({ text: title, to })
+    }
+    const attributes = () => LETTER_ATTRIBUTES.filter(key => node.hasAttribute(key)).map(key => ` ${key}="${escaped(value(key))}"`).join('')
+    if (name === 'img') {
+      const src = value('src')
+      if (pictures && LETTER_PICTURE.test(src)) {
+        text += `<img src="${src}"${attributes()}>`
+        empty = false
+      } else {
+        if (/^\s*(https?:)?\/\//i.test(src || value('srcset'))) blocked++
+        text += escaped(value('alt'))
+      }
+      return
+    }
+    const listed = LETTER_ELEMENTS.includes(name)
+    if (!listed && !LETTER_WRAPPERS.includes(name)) return
+    if (listed) text += `<${name}${attributes()}>`
+    if (LETTER_VOID.includes(name)) return
+    node.childNodes.forEach(walk)
+    if (listed) text += `</${name}>`
+  }
+  root.childNodes.forEach(walk)
+  return { text, links, blocked, empty }
+}
 
 /**
  * Shows the HTML of a letter. This is the one place for HTML that we did not write, and it never gets into our own document.
- * Three walls hold it, and none may go because of the others: the cleaning below, which leaves no address but that of a picture inside the
- * letter; `sandbox=""` (no script, no origin, no form, no window, no navigation of ours); and the policy above.
- * Colours go as well: styles are blocked, and half of a letter's colours could be dark on dark.
+ * Three walls hold it, and none may go because of the others: `cleanLetter`; `sandbox=""` (no script, no origin, no form, no window, no
+ * navigation of ours); and the policy above. Colours go as well: styles are blocked, and half of a letter's colours could be dark on dark.
  * @returns {{frame: Markup, links: {text: string, to: Checked}[], blocked: number, empty: boolean}} a link does nothing inside the
- *   frame, so `links` has them to show beside it; `blocked` counts the pictures that the letter wanted from the web
+ *   frame, so `links` has the first 100 to show beside it; `blocked` counts the pictures that the letter wanted from the web
  */
-export function letterFrame(text) {
-  const { body } = new DOMParser().parseFromString(text, 'text/html')  // it runs and loads nothing
-  const links = []
-  let blocked = 0
-  for (const el of body.querySelectorAll(LETTER_WITHOUT)) el.remove()
-  for (const el of body.querySelectorAll('a[href],area[href]')) {
-    const to = link(el.getAttribute('href')), name = (el.textContent.trim() || el.alt || el.querySelector('img')?.alt || '').replace(/\s+/g, ' ')
-    if (to && !links.some(l => String(l.to) === String(to) && l.text === name)) links.push({ text: name, to })
-  }
-  for (const img of body.querySelectorAll('img')) {
-    const from = (img.getAttribute('src') ?? '').trim()
-    if (/^data:image\//i.test(from)) continue
-    if (/^(https?:)?\/\//i.test(from)) blocked++
-    img.replaceWith(img.alt)
-  }
-  for (const el of body.querySelectorAll('*')) {
-    for (const name of el.getAttributeNames()) if (!LETTER_ATTRIBUTES.includes(name) && !(name === 'src' && el.localName === 'img')) el.removeAttribute(name)
-  }
-  const letter = new Checked('letter', LETTER_HEAD + body.innerHTML)
+export function letterFrame(source, pictures) {
+  const { text, ...rest } = cleanLetter(new DOMParser().parseFromString(source, 'text/html').body, pictures)  // the parser runs and loads nothing
+  const letter = new Checked('letter', LETTER_HEAD + text)
   return {
-    frame: html`<iframe title="The letter" sandbox="" referrerpolicy="no-referrer" srcdoc="${letter}" data-style="display:block;width:100%;height:60vh;border:0;border-radius:12px;background:#fff"></iframe>`,
-    links, blocked, empty: !body.textContent.trim() && !body.querySelector('img'),
+    ...rest,
+    frame: html`<iframe title="The letter" sandbox="" referrerpolicy="no-referrer" srcdoc="${letter}" data-style="display:block;box-sizing:border-box;width:100%;height:60vh;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe>`,
   }
 }

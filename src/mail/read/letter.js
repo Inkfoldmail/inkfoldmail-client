@@ -3,14 +3,20 @@
 import { html, letterFrame, link } from '../../ui/html.js'
 import { avatar, btn, callout, colors, ic, illustration, option, tool } from '../../ui/parts.js'
 
-/** A name can hold signs that turn the direction of writing, so that a program looks like a picture. */
-export const fileName = name => name.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '') || 'attachment'
+/** Signs that nobody sees, or that turn the direction of writing, can make a program look like a picture, and one address like another. */
+const visible = text => text.replace(/[\p{Cf}\p{Cc}]/gu, c => /\s/.test(c) ? ' ' : '').replace(/\s+/g, ' ').trim()
+export const fileName = name => visible(name) || 'attachment'
+/** For a narrow place: the end stays, because it says what the file is. */
+export const shortName = name => fileName(name).replace(/^(.{20}).{2,}(.{11})$/u, '$1…$2')
+/** What is saved: under a readable name, and never with the type that the sender claims. */
+export const toSave = (name, bytes) => ({ name: fileName(name), file: new Blob([bytes], { type: 'application/octet-stream' }) })
+
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']
 /** The attachments that are shown in the letter. An SVG is not one of them: it is a document, not a picture. */
 export const picturesOf = letter => letter.check === 'checked' ? (letter.attachments ?? []).filter(a => PICTURES.includes(a.type)) : []
 
 const FAILED = 'This letter failed its check'
-const who = person => person.name || person.address
+const who = person => person ? visible(person.name) || visible(person.address) : '(No sender)'
 const outside = html`target="_blank" rel="noopener noreferrer"`
 
 const MARKS = [
@@ -24,12 +30,13 @@ function rich(text, links) {
     if (i % 2 === 0) return part
     for (const [mark, show] of MARKS) if (mark.test(part)) return show(rich(mark.exec(part)[1], links))
     const to = links && link(part)
-    return to ? html`<a href="${to}" ${outside}>${part}</a>` : part
+    // A text can show one address and lead to another, by letters that look alike: then the real one is shown.
+    return to ? html`<a href="${to}" ${outside}>${[part, part + '/'].includes(String(to)) ? part : String(to)}</a>` : part
   })
 }
 
 function plain(letter, pictures) {
-  const first = letter.from.name.split(' ')[0], paragraphs = letter.text.trim().split(/\n{2,}/)
+  const first = letter.from?.name.split(' ')[0], paragraphs = letter.text.trim().split(/\n{2,}/)
   const lines = paragraphs.map((p, i) => i && i === paragraphs.length - 1 && p === first ? html`<p class="sign">${p}</p>` : html`<p>${rich(p, letter.check === 'checked')}</p>`)
   // As in the prototype, the pictures follow the greeting and the first paragraph.
   return [lines.slice(0, 2), pictures.map(({ id, name, url }) => btn('photo:' + id, html`<img src="${url}" alt="">`, 'kyoto', 'Enlarge ' + fileName(name))), lines.slice(2)]
@@ -43,7 +50,7 @@ function linkList(links) {
 }
 
 function body(letter, pictures) {
-  const framed = letter.html && letterFrame(letter.html)
+  const framed = letter.html && letterFrame(letter.html, letter.check === 'checked')
   if (!framed || (framed.empty && letter.text)) return plain(letter, pictures)
   return [framed.frame,
     framed.blocked > 0 && html`<small data-style="margin:10px 0">${framed.blocked === 1 ? 'A picture' : framed.blocked + ' pictures'} from the web ${framed.blocked === 1 ? 'is' : 'are'} not loaded: the sender would see that you read this letter.</small>`,
@@ -54,7 +61,7 @@ function files(letter) {
   if (!letter.attachments?.length) return ''
   const checked = letter.check === 'checked'
   return html`<div class="files">${letter.attachments.map(({ id, name }) => {
-    const chip = [ic('paperclip', 15), html`<span>${fileName(name)}</span>`]
+    const chip = [ic('paperclip', 15), html`<span>${shortName(name)}</span>`]
     return checked ? btn('download:' + id, [chip, ic('download', 15)], 'fileChip', 'Download ' + fileName(name)) : html`<div class="fileChip" data-style="display:flex;align-items:center;gap:6px">${chip}</div>`
   })}${!checked && html`<small>Files can be saved only from a letter that passed its check.</small>`}</div>`
 }
@@ -68,13 +75,17 @@ function thread(related, me) {
 }
 
 /** A portrait would vouch for the sender, so before the check there are only initials. */
-const portrait = letter => letter.check === 'checked' ? letter.from : { name: letter.from ? who(letter.from) : '?' }
+const portrait = letter => letter.check === 'checked' && letter.from ? letter.from : { name: who(letter.from) }
+
+/** The edge looked at the sender in three ways, and none of them passed. */
+const nobody = auth => Boolean(auth) && ![auth.spf, auth.dkim, auth.dmarc].includes('pass')
 
 /** What the pill in the letter's head says, and its kind. */
 export function trust({ check, auth, spam }) {
   if (check === 'failed') return ['Failed its check', 'caution']
   if (check === 'notVerified') return ['Not verified', 'caution']
   if (spam) return [check === 'checked' ? 'Review sender' : 'Not checked yet · Review sender', 'caution']
+  if (check === 'checked' && nobody(auth)) return ['Sender not verified', 'caution']
   return check === 'checked' ? [auth?.tls || 'Checked', ''] : ['Not checked yet', '']
 }
 
@@ -89,9 +100,9 @@ function stamp(seconds) {
 
 function sender(letter, me) {
   const checked = letter.check === 'checked', [day, time] = stamp(letter.date)
-  const to = letter.to.map(p => p.address === me.address ? 'me' : who(p)).join(', ')
-  const card = [avatar(portrait(letter), 44), html`<span><strong>${who(letter.from)}</strong><small>To ${to}</small></span>`]
-  return html`<div class="sender">${checked ? btn('contact:' + letter.from.address, card, 'identity') : html`<div class="identity">${card}</div>`}<time title="The date that the sender wrote"><span>${day}, </span>${time}</time>${checked && tool('reply', 'reply', 'Reply')}</div>`
+  const to = (letter.to ?? []).map(p => p.address === me.address ? 'me' : who(p)).join(', ')
+  const card = [avatar(portrait(letter), 44), html`<span><strong>${who(letter.from)}</strong>${letter.from?.name && html`<small class="address" data-style="white-space:normal;overflow-wrap:anywhere">${visible(letter.from.address)}</small>`}<small>${to && 'To ' + to}</small></span>`]
+  return html`<div class="sender">${checked && letter.from ? btn('contact:' + letter.from.address, card, 'identity') : html`<div class="identity">${card}</div>`}<time title="The date that the sender wrote"><span>${day}, </span>${time}</time>${checked && tool('reply', 'reply', 'Reply')}</div>`
 }
 
 function pager(id, list) {
@@ -144,10 +155,10 @@ const ABOUT = {
 export function drawSecurity(letter) {
   const { check, auth, from, spam } = letter
   const row = (name, note, value) => html`<div class="securityRow"><span>${name}<small>${note}</small></span>${value}</div>`
-  const [title, text] = ABOUT[check] ?? (spam ? ['Check this sender', 'This letter looks like spam.'] : auth ? ['Transport security', 'Recorded by your own mail server when the letter arrived.']
+  const [title, text] = ABOUT[check] ?? (spam ? ['Check this sender', 'This letter looks like spam.'] : nobody(auth) ? ['Sender not verified', 'None of the checks of the sender passed. The name and the address may be false.'] : auth ? ['Transport security', 'Recorded by your own mail server when the letter arrived.']
     : ['Checked on this device', 'The letter is as your mail server sealed it. It has no record of how it travelled.'])
   return [callout(title, text, 'kura'),
-    from && row(check === 'checked' ? 'Sender' : 'Sender, as claimed', from.address, ''),
+    from && row(check === 'checked' ? 'Sender' : 'Sender, as claimed', visible(from.address), ''),
     check === 'checked' && auth && [
       row('Mail transport', 'Server connection', /^TLS/.test(auth.tls) ? html`<span class="protocol good">${ic('shield-check', 13)}${auth.tls}</span>` : pill(auth.tls || 'Unknown', 'caution')),
       CHECKS.map(([key, name, note]) => row(name, note, pill(auth[key] ? auth[key][0].toUpperCase() + auth[key].slice(1) : 'Unknown', auth[key] === 'pass' ? 'good' : 'caution'))),

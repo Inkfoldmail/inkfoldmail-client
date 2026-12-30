@@ -408,21 +408,33 @@ def letter_frame(page):
     return page.query_selector('.reader iframe').content_frame()
 
 
+# Letters that do nothing by themselves in the open: they try what is written back, or only draw.
+QUIET = ('drawn-client', 'markup-in-values', 'nested', 'raw-text', 'svg-picture')
+# Without the cleaning these can open a connection, though no request follows. Here the cleaning is the one wall, so a new name in this
+# list is a finding to look at, not a limit to raise.
+LEANS = ('foreign', 'link-schemes', 'links', 'srcdoc', 'svg')
+
+
+def shown(frame, sample):
+    return sample.stem == 'frameset' or 'Hello Jamie' in frame.inner_text('body')
+
+
 def hostile(pw, folder):
-    """Each hostile letter three times: in the open, where it has to reach the web, or the sample proves nothing; in the client; and in the
-    client's frame without the cleaning before it, where the sandbox and the policies have to stop every request. In the client itself not
-    even a connection may be opened."""
+    """Each hostile letter four times: in the open, where it has to reach the web, or the sample proves nothing; in the client; the cleaning
+    alone, in a frame with no sandbox and no policy; and the client's frame without the cleaning. No request may leave in the last three, and
+    no connection may be opened, but for LEANS without the cleaning."""
     out, met = outside()
     asked = []
     server, origin = serve(folder, policy, asked)
     browser = pw.chromium.launch(executable_path=shutil.which('chromium'), args=[f'--host-resolver-rules=MAP *.example 127.0.0.1:{out.server_port}'])
     samples = sorted((root / 'tools/ci/letters').glob('*.html'))
-    assert len(samples) == 14, f'{len(samples)} hostile letters, not 14'
+    assert len(samples) == 35, f'{len(samples)} hostile letters, not 35'
     try:
         for sample in samples:
             text = sample.read_text()
             page = browser.new_page()
             page.goto('http://open.example/')
+            page.wait_for_timeout(200)  # the browser asks for an icon by itself
             met.clear()
             page.evaluate("text=>{const f=document.createElement('iframe');f.srcdoc=text;document.body.append(f)}", text)
             page.wait_for_timeout(500)
@@ -430,7 +442,7 @@ def hostile(pw, folder):
                 try: frame.evaluate(CLICK_ALL)
                 except Exception: pass  # it has gone where the letter wanted
             page.wait_for_timeout(300)
-            assert any('/' in m for m in met), f'{sample.name}: does nothing in the open, so it shows nothing'
+            assert any('/' in m for m in met) == (sample.stem not in QUIET), f'{sample.name}: in the open {met}'
             in_the_open = len([m for m in met if '/' in m])
             page.context.close()
 
@@ -442,9 +454,9 @@ def hostile(pw, folder):
                 page.on('download', lambda d: strange.append(f'download {d.url}'))
                 address = page.url
                 body = text if way == 'in the client' else 'Hello Jamie LETTER'
-                page.evaluate(READ, page.evaluate(DELIVER, {'html': body}))
+                page.evaluate(READ, page.evaluate(DELIVER, {'html': body, 'text': ''}))
                 frame = letter_frame(page)
-                assert 'Hello Jamie' in frame.inner_text('body'), f'{sample.name} {way}: the letter is not shown'
+                assert shown(frame, sample), f'{sample.name} {way}: the letter is not shown'
                 box = page.query_selector('.reader iframe')
                 assert box.get_attribute('sandbox') == '' and FRAME_POLICY in box.get_attribute('srcdoc').split('<body')[0]
                 if way == 'in the client':
@@ -459,13 +471,17 @@ def hostile(pw, folder):
                     page.evaluate("""text=>{const old=document.querySelector('.reader iframe'),f=old.cloneNode();
                       f.srcdoc=old.srcdoc.replace('Hello Jamie LETTER',()=>text);old.replaceWith(f)}""", text)
                 frame = letter_frame(page)
-                assert 'Hello Jamie' in frame.inner_text('body'), f'{sample.name} {way}: the letter is not shown'
+                assert shown(frame, sample), f'{sample.name} {way}: the letter is not shown'
+                if way == 'in the client': cleaned = page.query_selector('.reader iframe').get_attribute('srcdoc').split('<font face="sans-serif">', 1)[1]
                 frame.evaluate(CLICK_ALL)
                 page.wait_for_timeout(300)
                 # Our own window may load its own pictures again when it is drawn again; the letters name none of them.
                 own = page.evaluate("[...document.querySelectorAll('img')].map(i=>new URL(i.src).pathname)")
                 asked[:] = [a for a in asked if a not in own]
-                if way != 'in the client': met[:] = [m for m in met if '/' in m]
+                if way != 'in the client':
+                    bare = len([m for m in met if '/' not in m])
+                    assert bare == 0 or sample.stem in LEANS, f'{sample.name} {way}: {met}'
+                    met[:] = [m for m in met if '/' in m]
                 assert not (met or asked or strange), f'{sample.name} {way}: {met} {asked} {strange}'
                 assert page.url == address and page.title().startswith('Mail'), f'{sample.name} {way}: moved our window'
                 assert page.evaluate("document.querySelectorAll('.reader script,.reader iframe').length") == 1
@@ -475,7 +491,23 @@ def hostile(pw, folder):
                     if sample.stem == 'links':
                         assert [h for h, _, _ in links] == ['http://web.evil.example/page', 'http://top.evil.example/', 'https://user@blank.evil.example/', 'mailto:hana@friends.example'], links
                 page.context.close()
-            print(f'hostile letter {sample.stem}: {in_the_open} requests in the open, no request and no connection in the client, no request without the cleaning')
+
+            page = browser.new_page()
+            page.goto('http://open.example/')
+            page.wait_for_timeout(200)
+            met.clear()
+            strange = []
+            page.on('dialog', lambda d: (strange.append(f'dialog {d.message}'), d.dismiss()))
+            page.context.on('page', lambda p: strange.append(f'window {p.url}'))
+            page.evaluate("text=>{const f=document.createElement('iframe');f.srcdoc='<!doctype html><body>'+text;document.body.append(f)}", cleaned)
+            page.wait_for_timeout(300)
+            assert shown(page.frames[1], sample), f'{sample.name}: the cleaned letter is not shown'
+            page.frames[1].evaluate(CLICK_ALL)
+            page.wait_for_timeout(300)
+            assert not (met or strange) and page.url == 'http://open.example/', f'{sample.name}, the cleaning alone: {met} {strange}'
+            page.context.close()
+            print(f'hostile letter {sample.stem}: {in_the_open} requests in the open; no request and no connection in the client and with the cleaning alone; '
+                  f'no request without the cleaning, {bare} connections')
     finally:
         browser.close()
         for s in (out, server): s.shutdown()
@@ -513,6 +545,7 @@ def letters(browser, origin, proto, pictures, errors):
     inbox = page.evaluate("window.fake.port.mailboxGet({ids:null}).then(a=>a.list.find(b=>b.role==='inbox').id)")
     text = lambda: page.inner_text('.reader')
     file = [{'name': 'page.html', 'type': 'text/html', 'text': '<script>alert(1)</script>'}]
+    page.evaluate("()=>{const make=URL.createObjectURL;window.types=[];URL.createObjectURL=file=>{window.types.push(file.type);return make.call(URL,file)}}")
     for outcome, words in (('good', 'Reply'), ('cannotCheck', 'cannot check the letter now'), ('bodyFails', 'failed its check'), ('listFails', 'failed its check'), ('notVerified', 'Not verified')):
         id = show({'text': 'The secret text', 'outcome': outcome, 'attachments': file})
         page.wait_for_selector(f'.reader:has-text("{words}")')
@@ -528,10 +561,11 @@ def letters(browser, origin, proto, pictures, errors):
                 page.evaluate("import('/app/main.js').then(m=>m.action('theme'))")
         page.set_viewport_size({'width': 1280, 'height': 800})
     # A file is saved under its name and never opened.
-    show({'text': 'A file', 'attachments': file})
+    show({'text': 'A file', 'attachments': [{**file[0], 'name': 'pa\u202ege.html'}]})
     page.wait_for_selector('[data-do="download:1"]')
     with page.expect_download() as saved: page.click('[data-do="download:1"]')
     assert saved.value.suggested_filename == 'page.html' and len(page.context.pages) == 1
+    assert page.evaluate('window.types') == ['application/octet-stream'], page.evaluate('window.types')
     # The conversation, once a device has opened both letters.
     for body in ('The first letter', 'The second letter'): show({'text': body, 'threadId': 'A' * 43})
     page.wait_for_selector('.reader .thread:has-text("2 letters")')
@@ -614,7 +648,7 @@ def letters(browser, origin, proto, pictures, errors):
                 # The photo's own pixels are left out; its place, size and style count. Measured in 8 comparisons (Chromium 160): ours is equal to
                 # itself and to the same file from our host; the prototype differs from itself in 33 pixels by 1 at 1440 px; and once the two
                 # differed in 27,299 pixels by up to 21 at 360 px.
-                ours.evaluate("document.querySelectorAll('.reader .files').forEach(e=>e.remove())")  # our chip to save the photo
+                ours.evaluate("document.querySelectorAll('.reader .files,.reader .address').forEach(e=>e.remove())")  # our chip to save the photo
                 for page in pages: page.evaluate("document.querySelectorAll('.kyoto img').forEach(e=>e.style.visibility='hidden')")
                 for region in ('.utilities', '.headline', '.sender', '.deliveryMeta', '.copy', '.replies'):
                     what = f'letter {index} {width} {"dark" if dark else "light"} {region}'

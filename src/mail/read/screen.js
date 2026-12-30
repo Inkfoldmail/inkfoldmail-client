@@ -5,7 +5,7 @@ import { isMobile, quietReader } from '../../app/frame.js'
 import { onAction, onPane, onStart, refused } from '../../app/registry.js'
 import { change, onForget, state } from '../../app/state.js'
 import { LIMITS } from '../../port/port.js'
-import { drawLetter, drawMissing, drawSecurity, fileName, picturesOf } from './letter.js'
+import { drawLetter, drawMissing, drawSecurity, fileName, picturesOf, toSave } from './letter.js'
 
 let port
 /** The open letter: its row or the opened letter, how far it is, and the addresses of its pictures. */
@@ -13,8 +13,8 @@ let open = null
 /** The addresses of files that this screen made: a file stays in the memory until its address is given back. */
 const made = new Set()
 
-function addressOf(bytes, type) {
-  const url = URL.createObjectURL(new Blob([bytes], { type }))
+function addressOf(file) {
+  const url = URL.createObjectURL(file)
   made.add(url)
   return url
 }
@@ -86,7 +86,7 @@ async function loadPictures(mine) {
   for (const { id, name, type } of picturesOf(mine.letter)) {
     const bytes = await port.attachmentGet({ id: mine.id, attachmentId: id })
     if (open !== mine) return
-    mine.pictures.push({ id, name, url: address(addressOf(bytes, type)) })
+    mine.pictures.push({ id, name, url: address(addressOf(new Blob([bytes], { type }))) })
   }
 }
 
@@ -116,8 +116,8 @@ async function download(attachmentId) {
   let bytes
   try { bytes = await port.attachmentGet({ id, attachmentId }) } catch (e) { return refused(e) || toast('The file could not be saved') }
   if (open !== mine) return
-  const a = document.createElement('a'), url = addressOf(bytes, 'application/octet-stream')
-  a.download = fileName(name)
+  const a = document.createElement('a'), saved = toSave(name, bytes), url = addressOf(saved.file)
+  a.download = saved.name
   a.href = url
   a.click()
   setTimeout(giveBack, 2000, url)
