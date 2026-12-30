@@ -34,18 +34,16 @@ function readText(pattern, value) {
 }
 const mustBe = (read, expected) => { if (!same(read, expected)) throw new PortError('serverMismatch') }
 
-const password = text(1), words = list(text(0)), key = matches(new RegExp(`^${B32}$`))
-const sheetShape = object({
-  address: text(1), spki: key, installId: matches(new RegExp(`^${B16}$`)),
-  accountId: matches(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/),
-})
+const password = text(1), words = list(text(0)), handle = text(1)
+
+// Recovery sheets. Their form is not designed; these texts only tell three of them apart.
+const SHEETS = { own: 'sample recovery sheet 1', account: 'sample recovery sheet 2', server: 'sample recovery sheet 3' }
 
 export function access(world, door) {
   const invited = world.state === 'invited'
-  const SHEET = { address: world.address, spki: SPKI, installId: INSTALL, accountId: world.account }
   const invite = { expires: world.now + LIMITS.inviteSeconds, withdrawn: false, used: invited ? null : { app: null } }
   const links = new Map()
-  let phrase = 1, seed = 1
+  let phrase = 1, seed = 1, roomInList = LIMITS.entries
   world.words = PHRASES[0]
 
   /** Bytes that only look random. The same calls give the same bytes, so that two pictures of a screen are equal. */
@@ -59,6 +57,8 @@ export function access(world, door) {
   const newId = () => [...draw(16)].map(b => b.toString(16).padStart(2, '0')).join('')
 
   const live = () => [...world.devices.values()].filter(d => !d.revoked)
+  /** The devices of the signed list. With a full list a revoked one stays in it. */
+  const listed = () => [...world.devices.values()].filter(d => !d.revoked || d.notRecorded)
   function add(app, id) {
     app.id = id
     world.devices.set(id, { id, name: null, created: world.now, revoked: false, kind: 1 })
@@ -66,15 +66,29 @@ export function access(world, door) {
   }
   function revoke(id) {
     const device = world.devices.get(id)
-    if (!device.revoked) world.listVersion++
-    device.revoked = true
+    if (!device.revoked || device.notRecorded) {
+      world.listVersion++
+      roomInList--
+    }
+    Object.assign(device, { revoked: true, notRecorded: false })
     for (const app of world.apps) if (app.id === id) world.closeSocket(app)
+  }
+  /** Revokes all of them. The signed list records all or, without room, none (SCR-069, 6). Gives back those it does not have. */
+  function revokeAll(ids) {
+    const missing = ids.filter(id => listed().some(d => d.id === id))
+    if (missing.length <= roomInList) { missing.forEach(revoke); return [] }
+    for (const id of missing) {
+      world.devices.get(id).notRecorded = true
+      world.devices.get(id).revoked = true
+      for (const app of world.apps) if (app.id === id) world.closeSocket(app)
+    }
+    return missing
   }
   const needsEdge = () => { if (!world.edge) throw new PortError('edgeUnreachable') }
 
   /** A link that this device made and that is not over. */
-  function ownLink(app, linkKey) {
-    const link = links.get(linkKey)
+  function ownLink(app, handle) {
+    const link = links.get(handle)
     if (!link || link.by !== app || link.state !== 'open' || world.now >= link.expires) throw new PortError('linkUsed')
     return link
   }
@@ -86,8 +100,8 @@ export function access(world, door) {
       const ids = [...new Set(args.ids ?? [...world.devices.keys()].sort())]
       return {
         list: ids.filter(id => world.devices.has(id)).map(id => {
-          const { name, created, revoked } = world.devices.get(id)
-          return { id, name, created, revoked, current: id === app.id }
+          const { name, created, revoked, kind } = world.devices.get(id)
+          return { id, name, created, revoked, kind, current: id === app.id }
         }),
         notFound: ids.filter(id => !world.devices.has(id)),
       }
@@ -107,13 +121,14 @@ export function access(world, door) {
     deviceRevoke(app, args) {
       atMostEntries(args?.ids)
       members(args, { ids: list(hexId, 1, LIMITS.devices) })
-      const answer = { revoked: [], notRevoked: {} }
+      const answer = { revoked: [], notRecorded: [], notRevoked: {} }, going = new Set()
       for (const id of new Set(args.ids)) {
-        const type = !world.devices.has(id) ? 'notFound' : live().every(d => d.id === id) ? 'forbidden' : null
+        const type = !world.devices.has(id) ? 'notFound' : live().every(d => d.id === id || going.has(d.id)) ? 'forbidden' : null
         if (type) { answer.notRevoked[id] = { type }; continue }
-        revoke(id)
-        answer.revoked.push(id)
+        going.add(id)
       }
+      answer.notRecorded = revokeAll([...going])
+      answer.revoked = [...going].filter(id => !answer.notRecorded.includes(id))
       return answer
     },
 
@@ -130,7 +145,7 @@ export function access(world, door) {
       members(args, {})
       if (!app.enrol) throw new PortError('outOfTurn')
       app.enrol.words = PHRASES[2 + phrase++ % 2]
-      return { words: app.enrol.words, sheet: SHEET }
+      return { words: app.enrol.words, sheet: SHEETS.own }
     },
     enrolAccount(app, args) {
       members(args, { words, password })
@@ -163,41 +178,43 @@ export function access(world, door) {
     linkCreate(app, args) {
       door(app)
       members(args, {})
-      const open = [...links.values()].filter(l => l.state === 'open' && world.now < l.expires)
+      const open = [...links.values()].filter(l => l.state !== 'approved' && world.now < l.expires)
       if (open.length >= LIMITS.openLinks) throw new PortError('limit', { limit: 'maxLinks' })
-      const linkKey = base64url(draw(32)), secret = base64url(draw(16))
+      const handle = `link ${links.size + 1}`, secret = base64url(draw(16))
       const link = `inkfoldmail://link?v=1&h=${HOST}&port=${PORT}&mode=tailnet&spki=${SPKI}&inst=${INSTALL}&acc=${ACC}&aik=${AIK}&c=${base64url(draw(32))}&s=${secret}`
       const expires = world.now + LIMITS.linkSeconds
       const digits = String(draw(4).reduce((n, b) => n * 256 + b, 0) % 1_000_000).padStart(6, '0')
-      links.set(linkKey, { by: app, secret, expires, digits, state: 'open', tries: LIMITS.digitTries, next: null, deviceId: null, taken: false, revealed: false })
-      return { linkKey, link, expires }
+      links.set(handle, { by: app, secret, expires, digits, state: 'open', tries: LIMITS.digitTries, next: null, deviceId: null, taken: false, revealed: false })
+      return { handle, link, expires }
     },
     linkDevice(app, args) {
       members(args, { link: text(0) })
       const [h, port, spki, inst, , , , s] = readText(LINK, args.link)
       mustBe([h, port, spki, inst], [HOST, PORT, SPKI, INSTALL])
       const link = [...links.values()].find(l => l.secret === s)
-      if (!link || link.state !== 'open' || world.now >= link.expires) throw new PortError('keyNotAccepted')
+      if (!link || link.state === 'approved' || world.now >= link.expires) throw new PortError('keyNotAccepted')
       if (link.next && link.next !== app) throw new PortError('linkUsed')
       if (!link.next) {
         link.next = app
-        link.deviceId = newId()
+        // An app keeps its id for further links until it has logged in with it (SCR-071, 5)
+        if (!app.linkId || world.devices.get(app.linkId)?.revoked) app.linkId = newId()
+        link.deviceId = app.linkId
         app.link = link
       }
       return DONE
     },
     linkPending(app, args) {
       door(app)
-      members(args, { linkKey: key })
-      const link = ownLink(app, args.linkKey)
+      members(args, { handle })
+      const link = ownLink(app, args.handle)
       if (!link.next) return { handover: null }
       link.taken = true
       return { handover: { deviceId: link.deviceId } }
     },
     linkReveal(app, args) {
       door(app)
-      members(args, { linkKey: key })
-      const link = ownLink(app, args.linkKey)
+      members(args, { handle })
+      const link = ownLink(app, args.handle)
       if (!link.taken || link.revealed) throw new PortError('linkUsed')
       link.revealed = true
       return DONE
@@ -206,8 +223,8 @@ export function access(world, door) {
       members(args, {})
       const { link } = app
       if (!link) throw new PortError('outOfTurn')
-      if (link.state === 'ended' || world.now >= link.expires) throw new PortError('keyNotAccepted')
-      if (link.state === 'open') return { state: 'waiting', ...(link.revealed ? { digits: link.digits } : {}) }
+      if (world.now >= link.expires) throw new PortError('keyNotAccepted')
+      if (link.state !== 'approved') return { state: 'waiting', ...(link.revealed ? { digits: link.digits } : {}) }
       if (app.id !== link.deviceId) {
         world.signOut(app)
         app.id = link.deviceId
@@ -216,50 +233,54 @@ export function access(world, door) {
     },
     linkApprove(app, args) {
       door(app)
-      members(args, { linkKey: key, digits: matches(/^[0-9]{6}$/) })
-      const link = ownLink(app, args.linkKey)
-      if (!link.revealed) throw new PortError('linkUsed')
-      if (args.digits !== link.digits) {
-        if (--link.tries === 0) link.state = 'ended'
-        throw new PortError('wrongDigits', { triesLeft: link.tries })
+      members(args, { handle, digits: matches(/^[0-9]{6}$/) })
+      const known = links.get(args.handle)
+      // The app compares the digits itself, before anything is sent
+      if (known?.by === app && known.state === 'open' && known.revealed && world.now < known.expires && args.digits !== known.digits) {
+        if (--known.tries === 0) known.state = 'ended'
+        throw new PortError('wrongDigits', { triesLeft: known.tries })
       }
       if (!world.fromLogin(app)) throw new PortError('forbidden')
+      const link = ownLink(app, args.handle)
+      if (!link.revealed) throw new PortError('linkUsed')
       needsEdge()
-      if (live().length >= LIMITS.devices) throw new PortError('tooManyDevices')
+      const again = world.devices.get(link.deviceId)
+      if (again?.revoked) throw new PortError('deviceExists')
+      if (!again && listed().length >= LIMITS.devices) throw new PortError('tooManyDevices')
       link.state = 'approved'
-      add({}, link.deviceId)
+      if (!again) add({}, link.deviceId)
       return DONE
     },
 
     // --- Recovery
 
     recoveryWrap(app, args) {
-      members(args, { sheet: sheetShape, words })
+      members(args, { sheet: text(1), words })
+      if (!Object.values(SHEETS).includes(args.sheet)) throw new PortError('wrongText')
       if (!PHRASES.some(p => same(p, args.words))) throw new PortError('wrongWords')
-      const { address, spki, installId, accountId } = args.sheet
-      mustBe([address, spki, installId], [world.address, SPKI, INSTALL])
-      if (accountId !== world.account || !same(args.words, world.words) || world.state === 'invited') throw new PortError('keyNotAccepted')
+      if (args.sheet === SHEETS.server) throw new PortError('serverMismatch')
+      if (args.sheet !== SHEETS.own || !same(args.words, world.words) || world.state === 'invited') throw new PortError('keyNotAccepted')
       app.recovery = { version: world.listVersion, done: null }
-      return { devices: live().map(({ id, created, kind }) => ({ id, added: created, kind })) }
+      return { devices: listed().map(({ id, created, kind }) => ({ id, added: created, kind })) }
     },
     recoveryDevice(app, args) {
       members(args, { password, revoke: list(hexId, 0, LIMITS.devices) })
       if (new Set(args.revoke).size !== args.revoke.length) throw new PortError('notRequest')
       const { recovery } = app
       if (!recovery) throw new PortError('outOfTurn')
-      if (recovery.done && recovery.done.password === args.password && same(recovery.done.revoke, args.revoke)) return DONE
+      if (recovery.done && recovery.done.password === args.password && same(recovery.done.revoke, args.revoke)) return recovery.done.answer
       if (world.state === 'suspended') throw new PortError('accountSuspended')
       needsEdge()
       if (recovery.version !== world.listVersion) throw new PortError('stateMismatch')
-      const listed = live().map(d => d.id)
-      if (!args.revoke.every(id => listed.includes(id))) throw new PortError('notRequest')
-      if (listed.length - args.revoke.length >= LIMITS.devices) throw new PortError('tooManyDevices')
+      const ids = listed().map(d => d.id), leaving = args.revoke.length <= roomInList ? args.revoke.length : 0
+      if (!args.revoke.every(id => ids.includes(id))) throw new PortError('notRequest')
+      if (ids.length - leaving >= LIMITS.devices) throw new PortError('tooManyDevices')
       world.password = args.password
       for (const other of world.apps) world.signOut(other)
-      args.revoke.forEach(revoke)
+      const answer = { done: true, notRecorded: revokeAll(args.revoke) }
       add(app, newId())
-      recovery.done = { password: args.password, revoke: [...args.revoke] }
-      return DONE
+      recovery.done = { password: args.password, revoke: [...args.revoke], answer }
+      return answer
     },
   }
 
@@ -269,7 +290,11 @@ export function access(world, door) {
     controls: {
       /** The text of the invite, the example of SCR-101. It is used already unless `createFake({ invited: true })` made the fake. */
       invite: `inkfoldmail://enrol?v=1&h=${HOST}&port=${PORT}&mode=tailnet&spki=${SPKI}&iid=${IID}&inst=${INSTALL}&acc=${ACC}&ck=${ROSTER}&s=${INVITE_SECRET}`,
-      sheet: { ...SHEET },
+      /** The account's recovery sheet, and those of another account and another server. */
+      sheet: SHEETS.own,
+      otherSheets: { account: SHEETS.account, server: SHEETS.server },
+      /** Fills the signed list of devices, so that it can record only this many more revoked ones. */
+      fillDeviceList(room = 0) { roomInList = room },
       withdrawInvite() { invite.withdrawn = true },
     },
   }

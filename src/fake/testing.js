@@ -32,3 +32,6 @@ export const exampleData = () => ({
   })),
   devices: [{ id: 'dddab0c5fe1ec70989d926c1d6e988d2', name: 'Laptop', created: 1778803200, kind: 1 }],
 })
+
+/** Lets the fake deliver its news, which come after the call that caused them. */
+export const news = () => new Promise(resolve => setTimeout(resolve))

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createFake } from './fake.js'
 import { idOf, numberOf } from './strict.js'
-import { DONE, exampleData, refused } from './testing.js'
+import { DONE, exampleData, news, refused } from './testing.js'
 
 const example = change => {
   const data = exampleData()
@@ -93,7 +93,7 @@ test('encryptedEmailGet: the example, opened', async () => {
   assert.deepEqual(await port.encryptedEmailGet({ ids: ['e7Q', 'e9'] }), {
     state: 's4K2',
     list: [{
-      id: 'e7Q', mailboxIds: { m1: true }, keywords: { $seen: true }, receivedHour: 494112, sizeBucket: 2, threadHint: null,
+      id: 'e7Q', mailboxIds: { m1: true }, keywords: { $seen: true }, receivedHour: 494112, sizeBucket: 2,
       stage: 1, check: 'notChecked',
       from: { name: 'Bob', address: 'bob@example.com' }, to: [{ name: 'Alice', address: 'alice@example.org' }], cc: [],
       subject: 'Hello', date: 1778803200, snippet: 'Hello Alice.', attachmentNames: [], spam: false,
@@ -229,35 +229,45 @@ test('attachments come only from a checked letter', async () => {
 test('newsOpen gives the states at once and after a change of another device', async () => {
   const fake = createFake()
   const heard = []
-  const news = await fake.port.newsOpen({ dataTypes: null, onChange: c => heard.push(c) })
+  const socket = await fake.port.newsOpen({ dataTypes: null, onChange: c => heard.push(c) })
+  await news()
   assert.deepEqual(heard, [{ Mailbox: 'sA', EncryptedEmail: 'sE' }])
   await fake.device('2'.repeat(32)).encryptedEmailSet({ update: { eE: { 'keywords/$flagged': true } } })
+  await news()
   assert.deepEqual(heard[1], { Mailbox: 'sA', EncryptedEmail: 'sF' })
   assert.deepEqual((await fake.port.encryptedEmailChanges({ sinceState: 'sE' })).updated, ['eE'])
   await fake.port.encryptedEmailSet({ update: { eE: { 'keywords/$flagged': true } } })
+  await news()
   assert.equal(heard.length, 2, 'nothing changed')
-  news.close()
   deliver(fake)
+  socket.close()
+  await news()
   assert.equal(heard.length, 2)
 })
 
 test('newsOpen: the types that were asked for, one socket for a device, and its end', async () => {
   const fake = createFake()
   const heard = [], codes = []
-  const open = dataTypes => fake.port.newsOpen({ dataTypes, onChange: c => heard.push(c), onClose: e => codes.push(e.code) })
+  const open = async dataTypes => {
+    await fake.port.newsOpen({ dataTypes, onChange: c => heard.push(c), onClose: e => codes.push(e.code) })
+    await news()
+  }
   await open(['Mailbox', 'Unheard'])
   assert.deepEqual(heard, [{ Mailbox: 'sA' }])
   deliver(fake)
+  await news()
   assert.equal(heard.length, 1)
   await open([])
   assert.deepEqual([heard.length, codes], [1, [1008]])
   await open(['EncryptedEmail'])
   await fake.port.logout()
+  await news()
   assert.deepEqual(codes, [1008, 1008, 1008])
   await refused(open(null), 'signedOut')
   await fake.port.login({ password: fake.password })
   await open(null)
   fake.revoke()
+  await news()
   assert.equal(codes.length, 4)
   await refused(fake.port.newsOpen({ onChange() {} }), 'deviceRevoked')
 })
@@ -375,7 +385,34 @@ test('a broken connection closes the socket with another code than the server\'s
   const fake = createFake()
   const heard = [], codes = []
   await fake.port.newsOpen({ dataTypes: null, onChange: c => heard.push(c), onClose: e => codes.push(e.code) })
+  await news()
   fake.offline(true)
   deliver(fake)
+  await news()
   assert.deepEqual([heard.length, codes], [1, [1006]])
+})
+
+test('news come after the call that caused them, never inside it', async () => {
+  const fake = createFake()
+  const order = []
+  // Two layers of `await`, as a screen with a helper of its own has
+  const helper = async name => { await (async () => fake.port[name](calls[name]))(); order.push(name) }
+  const calls = {
+    newsOpen: { dataTypes: null, onChange: () => order.push('news'), onClose: () => order.push('closed') },
+    mailboxSet: { create: { k: { name: 'New' } } }, encryptedEmailSet: { update: { eE: { 'keywords/$flagged': true } } }, logout: {},
+  }
+  for (const name of Object.keys(calls)) { await helper(name); await news() }
+  assert.deepEqual(order, ['newsOpen', 'news', 'mailboxSet', 'news', 'encryptedEmailSet', 'news', 'logout', 'closed'])
+})
+
+test('a list of more than 256 letters comes in pages', async () => {
+  const { port } = example(d => {
+    d.letters = Array.from({ length: 300 }, (_, i) => ({ ...d.letters[0], n: i + 1 }))
+  })
+  const first = await port.encryptedEmailQuery({ calculateTotal: true })
+  assert.deepEqual([first.ids.length, first.limit, first.total, first.ids[0]], [256, 256, 300, idOf('e', 300)])
+  assert.equal((await port.encryptedEmailQuery({ limit: 257 })).ids.length, 256)
+  const second = await port.encryptedEmailQuery({ position: 256 })
+  assert.equal(second.ids.length, 44)
+  assert.equal(new Set([...first.ids, ...second.ids]).size, 300)
 })

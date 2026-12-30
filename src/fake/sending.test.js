@@ -110,14 +110,27 @@ test('a delivered letter comes back as the member\'s own copy, without its blind
   assert.doesNotMatch(JSON.stringify(open), /eve/)
 })
 
-test('an undelivered letter brings a returned mail that names who did not get it', async () => {
+test('an undelivered letter shows only its state: the form of a returned mail is not designed', async () => {
   const fake = example()
+  const before = await fake.port.encryptedEmailQuery({})
   await send(fake)
   fake.settle(ID, 'sending')
   fake.settle(ID, 'failed', 'undelivered')
-  const { ids } = await fake.port.encryptedEmailQuery({ filter: { notKeyword: '$seen' } })
-  assert.equal(ids.length, 1)
-  assert.match((await fake.port.letterOpen({ id: ids[0] })).text, /bob@example\.com/)
+  const { state: now, failure } = await state(fake.port)
+  assert.deepEqual([now, failure], ['failed', 'undelivered'])
+  assert.deepEqual(await fake.port.encryptedEmailQuery({}), before)
+})
+
+test('unknown ends as delivered or undelivered, and never as "safe to send again" (SCR-096)', async () => {
+  const fake = example()
+  await send(fake)
+  fake.settle(ID, 'sending')
+  fake.settle(ID, 'unknown')
+  assert.throws(() => fake.settle(ID, 'failed', 'keyExpired'), /failure/)
+  assert.throws(() => fake.settle(ID, 'failed', 'refused'), /failure/)
+  assert.equal((await state(fake.port)).state, 'unknown')
+  fake.settle(ID, 'failed', 'undelivered')
+  assert.equal((await state(fake.port)).failure, 'undelivered')
 })
 
 test('100 recipients with the own copy pass, one more is refused, and one person counts once', async () => {
@@ -136,17 +149,16 @@ test('a letter larger than an upload is refused, and a large one is not a large 
   const fake = example()
   const withFile = size => letter({ text: 'x', subject: 'y', attachments: [{ name: 'f', type: 'application/zip', bytes: new Uint8Array(size) }] })
   assert.ok((await send(fake, { letter: withFile(2_000_000) })).created.k1)
-  const e = await refused(send(fake, { id: id(1), letter: withFile(75_497_472) }), 'limit')
-  assert.equal(e.limit, 'maxSizeUpload')
+  assert.deepEqual((await send(fake, { id: id(1), letter: withFile(75_497_472) })).notCreated, { k1: { type: 'limit', limit: 'maxSizeUpload' } })
 })
 
-test('2,000 letters may wait and the next one is overQuota; the default list has 256', async () => {
+test('2,000 letters may wait and the next one is tooManyWaiting; the default list has 256', async () => {
   const fake = example()
   for (let i = 0; i < 2000; i += 250) {
     const create = Object.fromEntries(Array.from({ length: 250 }, (_, j) => ['k' + j, { id: id(i + j + 1), letter: letter() }]))
     assert.deepEqual((await fake.port.emailSubmissionSet({ create })).notCreated, {})
   }
-  assert.deepEqual((await send(fake)).notCreated, { k1: { type: 'overQuota' } })
+  assert.deepEqual((await send(fake)).notCreated, { k1: { type: 'tooManyWaiting' } })
   assert.equal((await fake.port.emailSubmissionGet({ ids: null })).list.length, 256)
   fake.settle(id(1), 'sending')
   assert.ok((await send(fake)).created.k1, 'one that is being sent does not count')
@@ -155,7 +167,7 @@ test('2,000 letters may wait and the next one is overQuota; the default list has
 test('without a key to seal with nothing is sent', async () => {
   const fake = example()
   fake.canSeal(false)
-  await refused(send(fake), 'cannotSendYet')
+  assert.deepEqual((await send(fake)).notCreated, { k1: { type: 'cannotSendYet' } })
   assert.deepEqual((await fake.port.emailSubmissionGet({ ids: null })).list, [])
   fake.canSeal(true)
   assert.ok((await send(fake)).created.k1)
@@ -174,4 +186,25 @@ test('wrong forms are refused whole, and nothing is sent', async () => {
   await refused(port.emailSubmissionGet({ ids: null, properties: ['state'] }), 'invalidArguments')
   await refused(port.emailSubmissionGet({ ids: Array.from({ length: 257 }, (_, i) => id(i)) }), 'requestTooLarge')
   assert.deepEqual((await port.emailSubmissionGet({ ids: null })).list, [])
+})
+
+test('several letters in one call: each has its own answer', async () => {
+  const fake = example()
+  await send(fake)
+  const large = letter({ attachments: [{ name: 'f', type: 'application/zip', bytes: new Uint8Array(75_497_472) }] })
+  const answer = await fake.port.emailSubmissionSet({
+    create: { a: { id: id(1), letter: letter() }, b: { id: id(2), letter: large }, c: { id: ID, letter: letter() }, d: { id: id(4), letter: letter() } },
+  })
+  assert.deepEqual(Object.keys(answer.created), ['a', 'd'])
+  assert.deepEqual(answer.notCreated, { b: { type: 'limit', limit: 'maxSizeUpload' }, c: { type: 'alreadyExists', existingId: ID } })
+})
+
+test('a full store is storageFull, and a repeat of a letter that is there is still alreadyExists', async () => {
+  const fake = example()
+  await send(fake)
+  fake.storageFull(true)
+  assert.deepEqual((await send(fake, { id: id(1) })).notCreated, { k1: { type: 'storageFull' } })
+  assert.equal((await send(fake)).notCreated.k1.type, 'alreadyExists')
+  fake.storageFull(false)
+  assert.ok((await send(fake, { id: id(1) })).created.k1)
 })

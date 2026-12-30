@@ -1,4 +1,4 @@
-// Letters on their way out (SCR-061, 5; SCR-005, 6 to 8 for `unknown`; `ui-endpoints.md` 11).
+// Letters on their way out (SCR-061, 5; SCR-005, 6 to 8, and SCR-096 for `unknown`; `ui-endpoints.md` 11).
 import { LIMITS, PortError } from '../port/port.js'
 import { atMostEntries, bytes, createKey, hexId, integer, list, map, matches, members, object, oneOf, orNull, text } from './strict.js'
 
@@ -21,6 +21,7 @@ const WAITING = ['held', 'queued'], FINAL = ['delivered', 'failed', 'canceled']
 export function sending(world, door, mail) {
   /** @type {Map<string, object>} */
   const rows = new Map()
+  let full = false
 
   const recipients = ({ to, cc = [], bcc = [] }) => new Set([...to, ...cc, ...bcc, world.me].map(p => p.address.toLowerCase())).size
   // shortcut: counts the opened bytes, and sealing adds some; use the sealed size once O-23 fixes it.
@@ -39,14 +40,15 @@ export function sending(world, door, mail) {
       for (const [, { letter }] of create) {
         if (!letter.to.length && !letter.cc?.length && !letter.bcc?.length) throw new PortError('invalidArguments')
         if (recipients(letter) > LIMITS.recipients) throw new PortError('invalidArguments')
-        if (size(letter) > LIMITS.uploadBytes) throw new PortError('limit', { limit: 'maxSizeUpload' })
       }
-      if (create.length && !world.canSeal) throw new PortError('cannotSendYet')
       const answer = { created: {}, notCreated: {}, updated: {}, notUpdated: {} }
       for (const [key, { id, letter, holdUntil = null }] of create) {
         const error = rows.has(id) ? { type: 'alreadyExists', existingId: id }
-          : [...rows.values()].filter(r => WAITING.includes(r.state)).length >= LIMITS.waitingSubmissions ? { type: 'overQuota' }
-            : holdUntil > world.now + LIMITS.holdSeconds ? { type: 'invalidProperties', properties: ['holdUntil'] } : null
+          : !world.canSeal ? { type: 'cannotSendYet' }
+            : size(letter) > LIMITS.uploadBytes ? { type: 'limit', limit: 'maxSizeUpload' }
+              : full ? { type: 'storageFull' }
+                : [...rows.values()].filter(r => WAITING.includes(r.state)).length >= LIMITS.waitingSubmissions ? { type: 'tooManyWaiting' }
+                  : holdUntil > world.now + LIMITS.holdSeconds ? { type: 'invalidProperties', properties: ['holdUntil'] } : null
         if (error) { answer.notCreated[key] = error; continue }
         const row = { id, recipientCount: recipients(letter), holdUntil, order: rows.size }
         move(row, holdUntil > world.now ? 'held' : 'queued')
@@ -91,9 +93,11 @@ export function sending(world, door, mail) {
     controls: {
       /** Whether there is a key to seal a letter with. Without one a send is `cannotSendYet`. */
       canSeal(on) { world.canSeal = on },
+      /** Whether the account's storage is full. */
+      storageFull(on) { full = on },
       /**
        * The server moves a submission on. Nothing leaves `queued` by itself.
-       * `delivered` brings the member's own copy to the inbox, `undelivered` a returned mail.
+       * `delivered` brings the member's own copy to the inbox. `undelivered` brings nothing: a returned mail has no form yet.
        * @param {string} id
        * @param {'sending'|'delivered'|'failed'|'unknown'} state
        * @param {'keyExpired'|'refused'|'undelivered'} [failure] with `failed`
@@ -102,17 +106,13 @@ export function sending(world, door, mail) {
         const row = rows.get(id)
         if (!row) throw new TypeError(`no submission ${id}`)
         if (!NEXT[row.state]?.includes(state)) throw new TypeError(`${row.state} does not become ${state}`)
-        const allowed = WAITING.includes(row.state) ? ['keyExpired'] : ['keyExpired', 'refused', 'undelivered']
+        const allowed = WAITING.includes(row.state) ? ['keyExpired']
+          : row.state === 'unknown' ? ['undelivered'] : ['keyExpired', 'refused', 'undelivered']
         if (state === 'failed' ? !allowed.includes(failure) : failure) throw new TypeError(`wrong failure for ${row.state}`)
         move(row, state, failure ?? null)
-        const { to, cc = [], bcc = [], subject, text, html = null, attachments = [] } = letterOf(id)
-        if (state === 'delivered') mail.controls.deliver({ from: world.me, to, cc, subject, text, html, attachments })
-        if (failure === 'undelivered') {
-          mail.controls.deliver({
-            from: { name: 'Mail delivery', address: 'postmaster@example.org' }, subject: 'Not delivered: ' + subject,
-            text: 'This letter did not reach:\n' + [...to, ...cc, ...bcc].map(p => p.address).join('\n'),
-          })
-        }
+        if (state !== 'delivered') return
+        const { to, cc = [], subject, text, html = null, attachments = [] } = letterOf(id)
+        mail.controls.deliver({ from: world.me, to, cc, subject, text, html, attachments })
       },
     },
   }

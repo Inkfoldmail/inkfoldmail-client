@@ -5,34 +5,10 @@ import { exampleData, refused, DONE } from './testing.js'
 
 const login = (fake, port = fake.port) => port.login({ password: fake.password })
 
-test('sessionGet gives the Session of ui-endpoints 7.1, without the capability of administration', async () => {
+test('sessionGet gives what a screen draws, and nothing from below the port', async () => {
   const { port } = createFake({ data: exampleData() })
-  const account = '00010203-0405-0607-0809-0a0b0c0d0e0f'
   assert.deepEqual(await port.sessionGet({}), {
-    capabilities: {
-      'urn:ietf:params:jmap:core': {
-        maxSizeUpload: 75497472, maxConcurrentUpload: 4, maxSizeRequest: 1048576, maxConcurrentRequests: 4,
-        maxCallsInRequest: 16, maxObjectsInGet: 256, maxObjectsInSet: 256, collationAlgorithms: [],
-      },
-      'urn:ietf:params:jmap:submission': {},
-      'urn:ietf:params:jmap:websocket': { url: 'wss://vault.example.org/jmap/ws', supportsPush: true },
-      'urn:x-inkfoldmail:crypto': {},
-    },
-    accounts: {
-      [account]: {
-        name: 'alice', isPersonal: true, isReadOnly: false,
-        accountCapabilities: {
-          'urn:ietf:params:jmap:submission': { maxDelayedSend: 604800, submissionExtensions: {} },
-          'urn:x-inkfoldmail:crypto': {},
-        },
-      },
-    },
-    primaryAccounts: { 'urn:ietf:params:jmap:submission': account, 'urn:x-inkfoldmail:crypto': account },
-    username: 'alice',
-    apiUrl: 'https://vault.example.org/jmap',
-    downloadUrl: 'https://vault.example.org/jmap/download/{accountId}/{blobId}/{type}/{name}',
-    uploadUrl: 'https://vault.example.org/jmap/upload/{accountId}',
-    state: '_fIkOUlFz8r8WM1WTbcDiGmVLKBZys_zOCwEDRbU0FI',
+    name: 'alice', address: 'alice@example.org', limits: { uploadBytes: 75497472, entries: 256, holdSeconds: 604800 },
   })
 })
 
@@ -45,7 +21,7 @@ test('logout ends the session, a second one counts as done, and login opens it a
   await refused(fake.port.login({ password: 'not it' }), 'wrongPassword')
   await refused(fake.port.sessionGet(), 'signedOut')
   assert.deepEqual(await login(fake), DONE)
-  assert.equal((await fake.port.sessionGet()).username, 'jamie')
+  assert.equal((await fake.port.sessionGet()).name, 'jamie')
 })
 
 test('a new password needs a login of the last 15 minutes, and uses it up', async () => {
@@ -78,7 +54,7 @@ test('a suspended account is refused everywhere, keeps its login and comes back'
   await refused(fake.port.logout(), 'accountSuspended')
   await refused(login(fake), 'accountSuspended')
   fake.suspend(false)
-  assert.equal((await fake.port.sessionGet()).username, 'jamie')
+  assert.equal((await fake.port.sessionGet()).name, 'jamie')
 })
 
 test('without a connection nothing is known', async () => {

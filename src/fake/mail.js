@@ -59,7 +59,7 @@ export function mail(world, door, data) {
     const size = bytes(l.text) + bytes(l.html ?? '') + attachments.reduce((sum, a) => sum + a.bytes.length, 0)
     const bucket = [4, 16, 64, 256, 1024, 4096, 16384].findIndex(kib => size <= kib * 1024)
     return {
-      cc: [], html: null, auth: null, spam: false, threadHint: null, outcome: 'good', snippet: l.text.slice(0, 120),
+      cc: [], html: null, auth: null, spam: false, outcome: 'good', snippet: l.text.slice(0, 120),
       sizeBucket: bucket < 0 ? 7 : bucket,
       ...l, attachments, mailboxes: new Set(l.mailboxes), keywords: new Set(l.keywords),
     }
@@ -79,7 +79,7 @@ export function mail(world, door, data) {
   }
   function tell(socket) {
     const now = states()
-    if (socket.types.length) socket.onChange(Object.fromEntries(socket.types.map(type => [type, now[type]])))
+    if (socket.types.length) world.later(socket, () => socket.onChange(Object.fromEntries(socket.types.map(type => [type, now[type]]))))
   }
 
   function changes(of, letter, args) {
@@ -141,7 +141,7 @@ export function mail(world, door, data) {
     const claim = value => check === 'failed' ? null : value
     return {
       id: idOf('e', l.n), mailboxIds: truths([...l.mailboxes].map(n => idOf('m', n))), keywords: truths(l.keywords),
-      receivedHour: l.receivedHour, sizeBucket: l.sizeBucket, threadHint: l.threadHint, stage, check,
+      receivedHour: l.receivedHour, sizeBucket: l.sizeBucket, stage, check,
       from: claim(l.from), to: claim(l.to), cc: claim(l.cc), subject: claim(l.subject), date: claim(l.date), snippet: claim(l.snippet),
       attachmentNames: claim(l.attachments.map(a => a.name)), spam: claim(l.spam),
     }
@@ -309,7 +309,12 @@ export function mail(world, door, data) {
       const socket = { types, onChange: args.onChange, onClose: args.onClose }
       app.socket = socket
       tell(socket)
-      return { close() { if (app.socket === socket) app.socket = null } }
+      return {
+        close() {
+          socket.closed = true
+          if (app.socket === socket) app.socket = null
+        },
+      }
     },
   }
 

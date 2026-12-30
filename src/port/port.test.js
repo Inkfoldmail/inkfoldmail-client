@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { makePort, PortError } from './port.js'
+import { makePort, newSubmissionId, PortError } from './port.js'
 import { createFake } from '../fake/fake.js'
 
 test('a core that lacks a function is refused by name', () => {
@@ -20,4 +20,10 @@ test('an error carries its name and its details', () => {
   assert.ok(e instanceof Error)
   assert.equal(e.type, 'limit')
   assert.equal(e.limit, 'maxLinks')
+})
+
+test('the port draws the id of a submission', () => {
+  const ids = Array.from({ length: 100 }, newSubmissionId)
+  for (const id of ids) assert.match(id, /^[0-9a-f]{32}$/)
+  assert.equal(new Set(ids).size, 100)
 })

@@ -5,6 +5,7 @@ import { DONE, exampleData, refused } from './testing.js'
 
 const login = (fake, port = fake.port, password = fake.password) => port.login({ password })
 const devices = async port => (await port.deviceGet({ ids: null })).list
+const RECOVERED = { done: true, notRecorded: [] }
 const NEW = { password: 'chosen by the member' }
 
 // --- Device: the examples of ui-endpoints 12.3
@@ -16,14 +17,14 @@ test('deviceGet, deviceSet and deviceRevoke: the examples', async () => {
   const fake = createFake({ data })
   const port = fake.device('1'.repeat(32))
   assert.deepEqual(await port.deviceGet({ ids: [id, 'f'.repeat(32)] }),
-    { list: [{ id, name: 'Laptop', created: 1778803200, revoked: false, current: false }], notFound: ['f'.repeat(32)] })
+    { list: [{ id, name: 'Laptop', created: 1778803200, revoked: false, kind: 1, current: false }], notFound: ['f'.repeat(32)] })
   assert.deepEqual(await port.deviceSet({ update: { [id]: { name: 'Old laptop' }, ['f'.repeat(32)]: { name: 'x' } } }),
     { updated: { [id]: null }, notUpdated: { ['f'.repeat(32)]: { type: 'notFound' } } })
   assert.deepEqual((await devices(port)).map(d => [d.name, d.current]), [[null, true], ['Old laptop', false]])
-  assert.deepEqual(await port.deviceRevoke({ ids: [id] }), { revoked: [id], notRevoked: {} })
+  assert.deepEqual(await port.deviceRevoke({ ids: [id] }), { revoked: [id], notRecorded: [], notRevoked: {} })
   await refused(fake.port.sessionGet(), 'deviceRevoked')
   assert.deepEqual(await port.deviceRevoke({ ids: [id, '1'.repeat(32), 'f'.repeat(32)] }),
-    { revoked: [id], notRevoked: { ['1'.repeat(32)]: { type: 'forbidden' }, ['f'.repeat(32)]: { type: 'notFound' } } })
+    { revoked: [id], notRecorded: [], notRevoked: { ['1'.repeat(32)]: { type: 'forbidden' }, ['f'.repeat(32)]: { type: 'notFound' } } })
   assert.equal((await port.deviceGet({ ids: [id] })).list[0].revoked, true)
 })
 
@@ -54,10 +55,8 @@ test('from the invite of SCR-101 to an open mailbox', async () => {
   assert.deepEqual(await fake.port.enrolInvite({ invite: INVITE }), { name: 'Example home', address: 'https://vault.example.org' })
   const { words, sheet } = await fake.port.enrolWords()
   assert.equal(words.length, 24)
-  assert.deepEqual(sheet, {
-    address: 'https://vault.example.org', spki: 'LXEWQrcmsEQBYnyp-6wy9chTD7GQPMTbAiWHF5IaSIE', installId: 'EBESExQVFhcYGRobHB0eHw',
-    accountId: '00010203-0405-0607-0809-0a0b0c0d0e0f',
-  })
+  assert.equal(typeof sheet, 'string')
+  assert.equal(sheet, fake.sheet)
   await refused(fake.port.login(NEW), 'keyNotAccepted')
   assert.deepEqual(await fake.port.enrolAccount({ words, ...NEW }), DONE)
   await refused(fake.port.login(NEW), 'forbidden')
@@ -169,33 +168,33 @@ test('an invite or link of another server stops', async () => {
 
 /** Goes as far as the six digits on the new device. */
 async function toDigits(fake, next = fake.device()) {
-  const { linkKey, link } = await fake.port.linkCreate()
+  const { handle, link } = await fake.port.linkCreate()
   await next.linkDevice({ link })
-  await fake.port.linkPending({ linkKey })
-  await fake.port.linkReveal({ linkKey })
-  return { next, linkKey, link, digits: (await next.linkCollect()).digits }
+  await fake.port.linkPending({ handle })
+  await fake.port.linkReveal({ handle })
+  return { next, handle, link, digits: (await next.linkCollect()).digits }
 }
 const other = digits => (digits[0] === '9' ? '0' : '9') + digits.slice(1)
 
 test('a second device joins, from both ends', async () => {
   const fake = createFake()
   const next = fake.device()
-  const { linkKey, link, expires } = await fake.port.linkCreate()
+  const { handle, link, expires } = await fake.port.linkCreate()
   assert.equal(expires, fake.now + 900)
   assert.equal(link.length, 287)
-  assert.deepEqual(await fake.port.linkPending({ linkKey }), { handover: null })
+  assert.deepEqual(await fake.port.linkPending({ handle }), { handover: null })
   assert.deepEqual(await next.linkDevice({ link }), DONE)
   assert.deepEqual(await next.linkDevice({ link }), DONE, 'the same again')
   assert.deepEqual(await next.linkCollect(), { state: 'waiting' })
-  const { handover } = await fake.port.linkPending({ linkKey })
+  const { handover } = await fake.port.linkPending({ handle })
   assert.match(handover.deviceId, /^[0-9a-f]{32}$/)
-  assert.deepEqual(await fake.port.linkReveal({ linkKey }), DONE)
+  assert.deepEqual(await fake.port.linkReveal({ handle }), DONE)
   const { state, digits } = await next.linkCollect()
   assert.equal(state, 'waiting')
   assert.match(digits, /^\d{6}$/)
-  await refused(fake.port.linkApprove({ linkKey, digits }), 'forbidden')
+  await refused(fake.port.linkApprove({ handle, digits }), 'forbidden')
   await login(fake)
-  assert.deepEqual(await fake.port.linkApprove({ linkKey, digits }), DONE)
+  assert.deepEqual(await fake.port.linkApprove({ handle, digits }), DONE)
   await refused(next.sessionGet(), 'signedOut')
   assert.deepEqual(await next.linkCollect(), { state: 'approved' })
   assert.deepEqual(await login(fake, next), DONE)
@@ -208,49 +207,55 @@ test('one side alone adds nothing', async () => {
   const fake = createFake()
   await login(fake)
   const before = (await devices(fake.port)).length
-  const { linkKey, link } = await fake.port.linkCreate()
-  await refused(fake.port.linkApprove({ linkKey, digits: '000000' }), 'linkUsed')
+  const { handle, link } = await fake.port.linkCreate()
+  await refused(fake.port.linkApprove({ handle, digits: '000000' }), 'linkUsed')
   const next = fake.device()
   await next.linkDevice({ link })
   await refused(login(fake, next), 'keyNotAccepted')
-  await refused(fake.port.linkApprove({ linkKey, digits: '000000' }), 'linkUsed')
+  await refused(fake.port.linkApprove({ handle, digits: '000000' }), 'linkUsed')
   assert.equal((await devices(fake.port)).length, before)
 })
 
 test('three wrong tries end the link at both ends', async () => {
   const fake = createFake()
   await login(fake)
-  const { next, linkKey, digits } = await toDigits(fake)
+  const { next, handle, link, digits } = await toDigits(fake)
   for (const triesLeft of [2, 1, 0]) {
-    assert.equal((await refused(fake.port.linkApprove({ linkKey, digits: other(digits) }), 'wrongDigits')).triesLeft, triesLeft)
+    assert.equal((await refused(fake.port.linkApprove({ handle, digits: other(digits) }), 'wrongDigits')).triesLeft, triesLeft)
   }
-  await refused(fake.port.linkApprove({ linkKey, digits }), 'linkUsed')
-  await refused(fake.port.linkPending({ linkKey }), 'linkUsed')
+  await refused(fake.port.linkApprove({ handle, digits }), 'linkUsed')
+  await refused(fake.port.linkPending({ handle }), 'linkUsed')
+  // The tries are counted on the old device, and no call tells the server: the new one waits until the time is up
+  assert.deepEqual(await next.linkCollect(), { state: 'waiting', digits })
+  await refused(fake.device().linkDevice({ link }), 'linkUsed')
+  fake.advance(900)
   await refused(next.linkCollect(), 'keyNotAccepted')
 })
 
 test('two wrong tries and then the right digits: approved', async () => {
   const fake = createFake()
   await login(fake)
-  const { linkKey, digits } = await toDigits(fake)
-  await refused(fake.port.linkApprove({ linkKey, digits: other(digits) }), 'wrongDigits')
-  await refused(fake.port.linkApprove({ linkKey, digits: '12345' }), 'notRequest')
-  await refused(fake.port.linkApprove({ linkKey, digits: other(digits) }), 'wrongDigits')
-  assert.deepEqual(await fake.port.linkApprove({ linkKey, digits }), DONE)
-  await refused(fake.port.linkApprove({ linkKey, digits }), 'linkUsed')
+  const { handle, digits } = await toDigits(fake)
+  await refused(fake.port.linkApprove({ handle, digits: other(digits) }), 'wrongDigits')
+  await refused(fake.port.linkApprove({ handle, digits: '12345' }), 'notRequest')
+  await refused(fake.port.linkApprove({ handle, digits: other(digits) }), 'wrongDigits')
+  assert.deepEqual(await fake.port.linkApprove({ handle, digits }), DONE)
+  await refused(fake.port.linkApprove({ handle, digits }), 'linkUsed')
 })
 
 test('a link ends after 15 minutes', async () => {
   const fake = createFake()
   await login(fake)
-  const { next, linkKey, link, digits } = await toDigits(fake)
+  const { next, handle, link, digits } = await toDigits(fake)
   fake.advance(899)
   assert.equal((await next.linkCollect()).digits, digits)
   fake.advance(1)
   await refused(next.linkCollect(), 'keyNotAccepted')
   await refused(fake.device().linkDevice({ link }), 'keyNotAccepted')
-  for (const name of ['linkPending', 'linkReveal']) await refused(fake.port[name]({ linkKey }), 'linkUsed')
-  await refused(fake.port.linkApprove({ linkKey, digits }), 'linkUsed')
+  for (const name of ['linkPending', 'linkReveal']) await refused(fake.port[name]({ handle }), 'linkUsed')
+  await refused(fake.port.linkApprove({ handle, digits }), 'forbidden')
+  await login(fake)
+  await refused(fake.port.linkApprove({ handle, digits }), 'linkUsed')
 })
 
 test('the first new device counts, and a second one hears linkUsed', async () => {
@@ -261,15 +266,15 @@ test('the first new device counts, and a second one hears linkUsed', async () =>
 
 test('reveal only after a hand-over was given, and once', async () => {
   const fake = createFake()
-  const { linkKey, link } = await fake.port.linkCreate()
-  await refused(fake.port.linkReveal({ linkKey }), 'linkUsed')
+  const { handle, link } = await fake.port.linkCreate()
+  await refused(fake.port.linkReveal({ handle }), 'linkUsed')
   await fake.device().linkDevice({ link })
-  await refused(fake.port.linkReveal({ linkKey }), 'linkUsed')
-  await fake.port.linkPending({ linkKey })
+  await refused(fake.port.linkReveal({ handle }), 'linkUsed')
+  await fake.port.linkPending({ handle })
   fake.loseAnswer('linkReveal', { ran: true })
-  await refused(fake.port.linkReveal({ linkKey }), 'notKnown')
-  await refused(fake.port.linkReveal({ linkKey }), 'linkUsed')
-  await refused(fake.port.linkPending({ linkKey: 'A'.repeat(43) }), 'linkUsed')
+  await refused(fake.port.linkReveal({ handle }), 'notKnown')
+  await refused(fake.port.linkReveal({ handle }), 'linkUsed')
+  await refused(fake.port.linkPending({ handle: 'made up' }), 'linkUsed')
 })
 
 test('four links may be open; the fifth is limit maxLinks until one ends', async () => {
@@ -290,7 +295,7 @@ test('the 17th device is refused, and so is one without the edge', async () => {
   const sixteenth = await toDigits(fake), seventeenth = await toDigits(fake)
   fake.edge(false)
   await refused(fake.port.linkApprove(sixteenth), 'notRequest')
-  const approve = ({ linkKey, digits }) => fake.port.linkApprove({ linkKey, digits })
+  const approve = ({ handle, digits }) => fake.port.linkApprove({ handle, digits })
   await refused(approve(sixteenth), 'edgeUnreachable')
   fake.edge(true)
   assert.deepEqual(await approve(sixteenth), DONE)
@@ -304,8 +309,8 @@ test('a revoked phone comes back by a link, as a new device', async () => {
   await fake.port.deviceRevoke({ ids: ['2'.repeat(32)] })
   await refused(phone.sessionGet(), 'deviceRevoked')
   await login(fake)
-  const { linkKey, digits } = await toDigits(fake, phone)
-  await fake.port.linkApprove({ linkKey, digits })
+  const { handle, digits } = await toDigits(fake, phone)
+  await fake.port.linkApprove({ handle, digits })
   await phone.linkCollect()
   await login(fake, phone)
   const mine = (await devices(phone)).find(d => d.current)
@@ -322,7 +327,7 @@ test('the words and the sheet bring the mail back on a new device', async () => 
   const { devices: listed } = await next.recoveryWrap({ sheet, words })
   assert.deepEqual(listed.map(d => [d.id[0], d.kind]), [['1', 1], ['2', 1], ['3', 1]])
   assert.equal(listed[0].added, Date.UTC(2026, 2, 1, 12) / 1000)
-  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: [listed[0].id, listed[1].id] }), DONE)
+  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: [listed[0].id, listed[1].id] }), RECOVERED)
   await refused(fake.port.sessionGet(), 'signedOut')
   await refused(fake.port.login(NEW), 'keyNotAccepted')
   await refused(next.login({ password: 'sample password' }), 'wrongPassword')
@@ -339,8 +344,9 @@ test('wrong words, words of nobody, and the sheet of another account or server',
   await refused(next.recoveryWrap({ sheet, words: words.slice(1) }), 'wrongWords')
   await refused(next.recoveryWrap({ sheet, words: [...words.slice(0, 23), 'nonsense'] }), 'wrongWords')
   await refused(next.recoveryWrap({ sheet, words: [...Array(23).fill('zoo'), 'vote'] }), 'keyNotAccepted')
-  await refused(next.recoveryWrap({ sheet: { ...sheet, accountId: '10111213-1415-1617-1819-1a1b1c1d1e1f' }, words }), 'keyNotAccepted')
-  await refused(next.recoveryWrap({ sheet: { ...sheet, spki: 'A'.repeat(43) }, words }), 'serverMismatch')
+  await refused(next.recoveryWrap({ sheet: fake.otherSheets.account, words }), 'keyNotAccepted')
+  await refused(next.recoveryWrap({ sheet: fake.otherSheets.server, words }), 'serverMismatch')
+  await refused(next.recoveryWrap({ sheet: 'not a sheet', words }), 'wrongText')
   await refused(next.recoveryWrap({ words }), 'notRequest')
   await refused(next.recoveryDevice({ ...NEW, revoke: [] }), 'outOfTurn')
 })
@@ -357,7 +363,7 @@ test('recovery: a lost answer, another list in the meantime, and a repeat that e
   fake.loseAnswer('recoveryDevice', { ran: true })
   await refused(next.recoveryDevice({ ...NEW, revoke: [] }), 'notKnown')
   await next.login(NEW)
-  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: [] }), DONE)
+  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: [] }), RECOVERED)
   assert.ok(await next.sessionGet())
   assert.equal((await devices(next)).length, 4)
 })
@@ -385,7 +391,7 @@ test('revoke has 0 to 16 ids, none twice, and leaves room for the new device', a
     await refused(next.recoveryDevice({ ...NEW, revoke }), 'notRequest')
   }
   await refused(next.recoveryDevice({ ...NEW, revoke: [] }), 'tooManyDevices')
-  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: ids }), DONE)
+  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: ids }), RECOVERED)
 })
 
 test('an invite changes nothing in an account that exists', async () => {
@@ -395,4 +401,77 @@ test('an invite changes nothing in an account that exists', async () => {
   await refused(stranger.enrolActivate(), 'keyNotAccepted')
   assert.equal(fake.password, 'sample password')
   assert.equal((await devices(fake.port)).length, 3)
+})
+
+test('no key and no number from below the port is in what a link or a recovery gives', async () => {
+  const fake = createFake()
+  assert.deepEqual(Object.keys(await fake.port.linkCreate()).sort(), ['expires', 'handle', 'link'])
+  const { handle } = await fake.port.linkCreate()
+  await refused(fake.device('2'.repeat(32)).linkPending({ handle }), 'linkUsed')
+  assert.doesNotMatch(fake.sheet, /LXEW|EBES|00010203/)
+})
+
+test('a full signed list: the device is blocked at the server, and the answer says that the list has no record', async () => {
+  const fake = createFake()
+  const [second, third] = ['2'.repeat(32), '3'.repeat(32)]
+  fake.fillDeviceList(1)
+  // both do not fit, so the list records neither
+  assert.deepEqual(await fake.port.deviceRevoke({ ids: [second, third] }), { revoked: [], notRecorded: [second, third], notRevoked: {} })
+  await refused(fake.device(second).sessionGet(), 'deviceRevoked')
+  assert.equal((await fake.port.deviceGet({ ids: [second] })).list[0].revoked, true)
+  const next = fake.device()
+  assert.equal((await next.recoveryWrap({ sheet: fake.sheet, words: fake.words })).devices.length, 3, 'the signed list still has them')
+  assert.deepEqual(await fake.port.deviceRevoke({ ids: [second] }), { revoked: [second], notRecorded: [], notRevoked: {} })
+  await next.recoveryWrap({ sheet: fake.sheet, words: fake.words })
+  assert.deepEqual(await next.recoveryDevice({ ...NEW, revoke: ['1'.repeat(32)] }), { done: true, notRecorded: ['1'.repeat(32)] })
+  await refused(fake.port.login(NEW), 'keyNotAccepted')
+})
+
+test('after a lost approval a second link ends with one device and the same id', async () => {
+  const fake = createFake()
+  await login(fake)
+  const first = await toDigits(fake)
+  await fake.port.linkApprove({ handle: first.handle, digits: first.digits })
+  const { handle, link } = await fake.port.linkCreate()
+  await first.next.linkDevice({ link })
+  const { handover } = await fake.port.linkPending({ handle })
+  await fake.port.linkReveal({ handle })
+  const { digits } = await first.next.linkCollect()
+  const restored = fake.device()
+  await restored.recoveryWrap({ sheet: fake.sheet, words: fake.words })
+  assert.deepEqual(await fake.port.linkApprove({ handle, digits }), DONE)
+  await first.next.linkCollect()
+  await login(fake, first.next)
+  const list = await devices(first.next)
+  assert.deepEqual([list.length, list.find(d => d.current).id], [4, handover.deviceId])
+  assert.deepEqual(await restored.recoveryDevice({ ...NEW, revoke: [] }), RECOVERED, 'the list has no new version')
+})
+
+test('a link whose device was revoked in the meantime is deviceExists, and the next link has a new id', async () => {
+  const fake = createFake()
+  await login(fake)
+  const first = await toDigits(fake)
+  const second = await toDigits(fake, first.next)
+  const approve = ({ handle, digits }) => fake.port.linkApprove({ handle, digits })
+  await approve(first)
+  const added = (await devices(fake.port)).find(d => d.name === null).id
+  await fake.port.deviceRevoke({ ids: [added] })
+  await refused(approve(second), 'deviceExists')
+  await approve(await toDigits(fake, first.next))
+  assert.equal((await devices(fake.port)).filter(d => d.name === null && !d.revoked).length, 1)
+})
+
+test('one call cannot revoke every device: the last one is forbidden', async () => {
+  const fake = createFake()
+  const ids = (await devices(fake.port)).map(d => d.id)
+  const answer = await fake.port.deviceRevoke({ ids })
+  assert.deepEqual([answer.revoked, answer.notRevoked], [ids.slice(0, 2), { [ids[2]]: { type: 'forbidden' } }])
+})
+
+test('a link that wrong tries ended still counts as open: the server is not told', async () => {
+  const fake = createFake()
+  const { handle, digits } = await toDigits(fake)
+  for (let i = 0; i < 3; i++) await refused(fake.port.linkApprove({ handle, digits: other(digits) }), 'wrongDigits')
+  for (let i = 0; i < 3; i++) await fake.port.linkCreate()
+  await refused(fake.port.linkCreate(), 'limit')
 })

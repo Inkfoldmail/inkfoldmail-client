@@ -30,7 +30,6 @@ const METHODS = {
 export function createFake({ data = sample(), invited = false } = {}) {
   /** Everything that the server and the devices know. */
   const world = {
-    account: ACCOUNT,
     address: ADDRESS,
     username: data.username,
     me: data.me,
@@ -44,10 +43,14 @@ export function createFake({ data = sample(), invited = false } = {}) {
     devices: new Map(invited ? [] : data.devices.map(d => [d.id, { revoked: false, ...d }])),
     /** every app that has a port, registered or not */
     apps: [],
+    /** Tells a socket something after the call that caused it has resolved, as a real one does. */
+    later(socket, run) {
+      setTimeout(() => { if (!socket.closed) run() })
+    },
     closeSocket(app, code = 1008) {
       const socket = app.socket
       app.socket = null
-      socket?.onClose?.({ code })
+      if (socket?.onClose) world.later(socket, () => socket.onClose({ code }))
     },
     signOut(app) {
       app.signedIn = false
@@ -71,7 +74,10 @@ export function createFake({ data = sample(), invited = false } = {}) {
     sessionGet(app, args) {
       door(app)
       members(args, {})
-      return session(world)
+      return {
+        name: world.username, address: world.me.address,
+        limits: { uploadBytes: LIMITS.uploadBytes, entries: LIMITS.entries, holdSeconds: LIMITS.holdSeconds },
+      }
     },
     login(app, args) {
       members(args, { password: text(1) })
@@ -83,6 +89,7 @@ export function createFake({ data = sample(), invited = false } = {}) {
       world.closeSocket(app)
       app.signedIn = true
       app.loginAt = world.now
+      app.linkId = null
       parts.mail.firstLogin()
       return DONE
     },
@@ -139,7 +146,7 @@ export function createFake({ data = sample(), invited = false } = {}) {
   function open(id) {
     const app = {
       id, signedIn: id !== null, loginAt: null, socket: null,
-      checks: new Map(), sent: new Map(), enrol: null, link: null, recovery: null,
+      checks: new Map(), sent: new Map(), enrol: null, link: null, linkId: null, recovery: null,
     }
     world.apps.push(app)
     return { app, port: makePort(Object.fromEntries(Object.keys(functions).map(name => [name, call(app, name)]))) }
@@ -197,31 +204,4 @@ function tooLarge(method, args) {
   const withoutLetters = (key, value) => key === 'letter' ? undefined : value
   const request = { using: ['urn:x-inkfoldmail:crypto'], methodCalls: [[method, { accountId: ACCOUNT, ...args }, 'c0']] }
   if (bytes(JSON.stringify(request, withoutLetters)) > LIMITS.requestBytes) throw new PortError('limit', { limit: 'maxSizeRequest' })
-}
-
-const session = ({ username }) => {
-  const submission = 'urn:ietf:params:jmap:submission', crypto = 'urn:x-inkfoldmail:crypto'
-  return {
-    capabilities: {
-      'urn:ietf:params:jmap:core': {
-        maxSizeUpload: LIMITS.uploadBytes, maxConcurrentUpload: 4, maxSizeRequest: LIMITS.requestBytes, maxConcurrentRequests: 4,
-        maxCallsInRequest: 16, maxObjectsInGet: LIMITS.entries, maxObjectsInSet: LIMITS.entries, collationAlgorithms: [],
-      },
-      [submission]: {},
-      'urn:ietf:params:jmap:websocket': { url: 'wss://vault.example.org/jmap/ws', supportsPush: true },
-      [crypto]: {},
-    },
-    accounts: {
-      [ACCOUNT]: {
-        name: username, isPersonal: true, isReadOnly: false,
-        accountCapabilities: { [submission]: { maxDelayedSend: LIMITS.holdSeconds, submissionExtensions: {} }, [crypto]: {} },
-      },
-    },
-    primaryAccounts: { [submission]: ACCOUNT, [crypto]: ACCOUNT },
-    username,
-    apiUrl: ADDRESS + '/jmap',
-    downloadUrl: ADDRESS + '/jmap/download/{accountId}/{blobId}/{type}/{name}',
-    uploadUrl: ADDRESS + '/jmap/upload/{accountId}',
-    state: '_fIkOUlFz8r8WM1WTbcDiGmVLKBZys_zOCwEDRbU0FI',
-  }
 }
