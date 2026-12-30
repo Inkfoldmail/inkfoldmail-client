@@ -54,8 +54,8 @@ if [ $# -eq 1 ]; then
   src=$(git -C "$1" rev-parse --show-toplevel)/app-prototypes
   [ -d "$src" ] || die "the source has no app-prototypes/ folder"
   [ -z "$(git -C "$src" status --porcelain -- .)" ] || die "the source checkout has local changes in app-prototypes/"
-  # The three folders that the import leaves out; prototype/ASSETS.md says why.
-  expected=$(git -C "$src" ls-files . | sed -e '/^release\//d' -e '/^screenshots\//d' -e '/^admin\/screenshots\//d' | sort | hash_files "$src")
+  # What the import leaves out: three folders and one font; prototype/ASSETS.md says why.
+  expected=$(git -C "$src" ls-files . | sed -e '/^release\//d' -e '/^screenshots\//d' -e '/^admin\/screenshots\//d' -e '/^assets\/hand\.ttf$/d' | sort | hash_files "$src")
   compare "the source at $commit" "$expected" "$actual" || status=1
 fi
 exit $status
