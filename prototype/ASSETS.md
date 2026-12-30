@@ -25,7 +25,8 @@ use, and answered: "yes use it please."
 In the table, "the CEO's own, confirmed 2026-12-30" rests on that answer and on nothing else: no file says who made the
 artwork or how, or whether the portraits show real people.
 
-`lucide-LICENSE.txt` covers the icons in `icons.js`, which is outside `assets/`. It covers no file in the table.
+`lucide-LICENSE.txt` is for the Lucide icons, which the client's build plan finds in `icons.js`, outside `assets/`. That file has
+no Lucide marker of its own. The licence names no file in the table.
 
 ## Files in `assets/`
 
