@@ -8,9 +8,13 @@ export let state = Object.freeze({
   /** `Inbox`, `Starred` and so on, or the id of a label; for the contacts `all` or `fav`. */
   folder: 'Inbox',
   query: '',
-  day: '',
-  /** The id of the letter that is open, or `null`. */
+  /** The id of the open letter, or `null`. The action `read` sets it. */
   letter: null,
+  day: '',
+  /** What a list shows of its letters: all (an empty text), `unread` or `starred`. */
+  only: '',
+  /** The ids of the letters in the list, in its order. */
+  list: Object.freeze([]),
   /** On a narrow window: whether the letter or the person is open instead of the list. */
   detail: false,
   foldersOpen: false,

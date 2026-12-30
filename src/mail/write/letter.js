@@ -1,6 +1,7 @@
 // What a letter on its way is made of and says: its people, its formatting, the words for its state. No window and no port here.
 import { LIMITS } from '../../port/port.js'
 import { html } from '../../ui/html.js'
+import { visible } from '../../ui/parts.js'
 
 const unique = people => [...new Map(people.map(p => [p.address.toLowerCase(), p])).values()]
 
@@ -46,11 +47,16 @@ const joined = (list = []) => list.map(p => p.address).join(', ')
 export const draftOf = ({ to, cc, bcc, subject, text, attachments = [] }) =>
   ({ to: joined(to), cc: joined(cc), bcc: joined(bcc), subject, body: text, files: attachments })
 
-export const replyTo = ({ from, subject }) =>
-  ({ heading: 'Reply', to: from.address, subject: /^re:/i.test(subject ?? '') ? subject : 'Re: ' + (subject ?? '') })
+// A letter comes from outside: its hidden characters are seen before the member sends them on.
 
-export const forwardOf = ({ from, subject, text }, files) =>
-  ({ subject: 'Fwd: ' + (subject ?? ''), body: `\n\nForwarded message from ${from?.name || from?.address || 'an unknown sender'}\n${text ?? ''}`, files })
+export const replyTo = ({ from, subject }) =>
+  ({ heading: 'Reply', to: from.address, subject: /^re:/i.test(subject ?? '') ? visible(subject) : 'Re: ' + visible(subject) })
+
+export const forwardOf = ({ from, subject, text }, files) => ({
+  subject: 'Fwd: ' + visible(subject),
+  body: `\n\nForwarded message from ${visible(from?.name || from?.address) || 'an unknown sender'}\n${visible(text)}`,
+  files: files.map(f => ({ ...f, name: visible(f.name) })),
+})
 
 /** The words for a state, short for a row and long for the page. `notKnown` is ours: the answer to the hand-over was lost. */
 const STATES = {

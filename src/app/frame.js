@@ -1,6 +1,6 @@
 // The window around the screens: header, navigation, panes and the divider, as the prototype draws them (`client.js`).
 import { html, put, swap } from '../ui/html.js'
-import { avatar, brand, btn, colors, ic, illustration, ori, scene, tool } from '../ui/parts.js'
+import { avatar, brand, btn, colors, ic, illustration, ori, scene, tool, visible } from '../ui/parts.js'
 import { daynum, fmt, monthGrid, today } from '../ui/dates.js'
 import { drawPane, pane } from './registry.js'
 import { state } from './state.js'
@@ -16,7 +16,7 @@ const handset = () => ['ios', 'android'].includes(state.platform)
 export const isMobile = () => handset() || innerWidth < 800
 export const isCompact = () => innerWidth < 1090
 export const createAction = () => createActions[state.view]
-export const labels = () => state.mailboxes.filter(box => box.role === null)
+export const labels = () => state.mailboxes.filter(box => box.role === null).map(box => ({ ...box, name: visible(box.name) }))
 export const platformIcon = p => p === 'web' ? 'globe' : ['android', 'ios'].includes(p) ? 'smartphone' : 'monitor'
 const monthTitle = () => fmt(state.day, { month: 'long', year: 'numeric' })
 
@@ -65,7 +65,7 @@ export function sidebar() {
 }
 
 /** The pane beside a list when nothing is chosen. `unread` when the list shows only what is not read yet. */
-export function quietReader(unread = false) {
+export function quietReader(unread = state.only === 'unread') {
   const { view, query, folder, dark } = state, keepsakes = labels()[3]?.id === folder
   const key = dark ? 'night' : query ? 'summer' : keepsakes ? 'spring' : unread ? 'dusk' : 'autumn'
   const caption = view === 'contacts' ? 'For the people who make your day.' : query ? 'Let’s look a little further.' : keepsakes ? 'For the letters you’ll read again.' : unread ? 'The rest of the day is yours.' : 'A little room to breathe.'
@@ -114,7 +114,9 @@ export function render() {
   markActive()
   if ($('.timeline')) $('.timeline').scrollTop = hours ?? 7.65 * 76
   if (scroller()) scroller().scrollTop = listTop
-  try { history.replaceState(null, '', `?platform=${platform}&view=${view}`) } catch { /* not where the window has no address */ }
+  // Only when it changes: news draw the window often, and a browser limits how often a page may do this.
+  const address = `?platform=${platform}&view=${view}`
+  try { if (location.search !== address) history.replaceState(null, '', address) } catch { /* not where the window has no address */ }
 }
 
 /** Draws the panes for a changed search and leaves the field in which the member is typing. */
@@ -136,6 +138,23 @@ export function renderSearch() {
   markActive()
   const end = field.querySelector('.tool:not(.advanced):not(.oriFind),kbd')
   swap(end, findEnd())
+}
+
+/**
+ * Draws after news or an answer of the server, which come at any moment: the focus stays on its button, and the search field that
+ * the member types in stays the same field.
+ */
+export function refresh() {
+  const focused = document.activeElement
+  if (focused?.id === 'search') {
+    if ($('.shell > aside')) swap($('.shell > aside'), sidebar())
+    return renderSearch()
+  }
+  render()
+  if (document.activeElement !== document.body) return
+  const { do: action } = focused?.dataset ?? {}
+  const same = action ? [...document.querySelectorAll('#app button,#chooser button')].find(el => el.dataset.do === action) : focused?.matches('.grip') && $('.grip')
+  if (same) same.focus({ preventScroll: true })
 }
 
 // The divider belongs to the pane, so resizing does not move the global navigation.

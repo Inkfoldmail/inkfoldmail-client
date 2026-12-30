@@ -25,6 +25,14 @@ test('reply and forward', () => {
   assert.deepEqual(forwardOf(letter, []), { subject: 'Fwd: Tea', body: '\n\nForwarded message from Hana Mori\nAt four?', files: [] })
 })
 
+test('what comes from outside has no hidden characters when it enters the editor', () => {
+  const letter = { from: { name: 'Ha\u202ena', address: 'hana@example.com' }, subject: 'Te\u202ea', text: 'At\u0007 four?\nYes' }
+  assert.equal(replyTo(letter).subject, 'Re: Te\ufffda')
+  assert.equal(replyTo({ ...letter, subject: 'Re: Te\u202ea' }).subject, 'Re: Te\ufffda')
+  assert.deepEqual(forwardOf(letter, [{ name: 'x\u202efdp.exe' }]),
+    { subject: 'Fwd: Te\ufffda', body: '\n\nForwarded message from Ha\ufffdna\nAt\ufffd four?\nYes', files: [{ name: 'x\ufffdfdp.exe' }] })
+})
+
 test('the words of a state promise no more than is known', () => {
   assert.equal(words({ state: 'sending' }).short, 'Being sent')
   assert.doesNotMatch(words({ state: 'sending' }).long, /not sent/i)

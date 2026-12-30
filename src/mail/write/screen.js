@@ -1,7 +1,7 @@
 // Writing and sending: the editor, the folders Drafts and Scheduled, and in Sent the letters whose way is not over. Ported from the
 // prototype (`compose`, `composerExtras`, `editorBody`, `formatText`, `dispatch`, `mailRow` and `reader`).
 import { html, put } from '../../ui/html.js'
-import { avatar, btn, callout, field, ic, illustration, select, submit, tool } from '../../ui/parts.js'
+import { avatar, btn, callout, field, ic, illustration, select, submit, tool, visible } from '../../ui/parts.js'
 import { close, dialogOpen, fly, show, toast } from '../../ui/dialog.js'
 import { createButton, find, isMobile, quietReader, render, renderSearch } from '../../app/frame.js'
 import { onAction, onPane, onStart, onSubmit, pane, refused } from '../../app/registry.js'
@@ -76,8 +76,8 @@ function goTo(folder, id) {
 
 // The words for people and times.
 
-const firstName = ({ name, address }) => (name || address.split('@')[0]).split(' ')[0]
-const nameOf = p => p.name || p.address
+const firstName = ({ name, address }) => visible(name || address.split('@')[0]).split(' ')[0]
+const nameOf = p => visible(p.name || p.address)
 const timings = s => new Date(s * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const localDate = s => new Date(s * 1000 - new Date(s * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 function stamp(s) {
@@ -111,7 +111,7 @@ const list = folder => () => {
   return section(folder, rows.length ? rows : illustration(...EMPTY[folder]))
 }
 
-const section = (title, content) => html`<section class="inbox pane"><div class="listhead mailhead"><h1 title="${title}"><button class="accountTitle" data-do="accounts" aria-label="Switch inbox"><span>${title}</span>${ic('chevron-down', 16)}</button></h1><div class="actions">${tool('askStates', 'refresh-cw', 'Check again')}${tool('filters', 'list-filter', 'Inbox tools')}${isMobile() && createButton('mobileCreate primary')}</div></div>${isMobile() && find()}<div class="scroll mails">${content}</div></section>`
+const section = (title, content) => html`<section class="inbox pane"><div class="listhead mailhead"><h1 title="${title}"><button class="accountTitle" data-do="accounts" aria-label="Switch inbox"><span>${title}</span>${ic('chevron-down', 16)}</button></h1><div class="actions">${tool('askStates', 'refresh-cw', 'Check mail')}${tool('filters', 'list-filter', 'Inbox tools')}${isMobile() && createButton('mobileCreate primary')}</div></div>${isMobile() && find()}<div class="scroll mails">${content}</div></section>`
 
 onPane('mail.list:Drafts', list('Drafts'))
 onPane('mail.list:Scheduled', list('Scheduled'))
@@ -250,7 +250,7 @@ async function attach(input) {
   input.value = ''
   if ([...mine.files.map(f => f.bytes.length), ...chosen.map(f => f.size)].reduce((a, b) => a + b, 0) > limits().uploadBytes) return toast('The files of a letter can have 72 MB together.')
   try {
-    const files = await Promise.all(chosen.map(async f => ({ name: f.name, type: f.type || 'application/octet-stream', bytes: new Uint8Array(await f.arrayBuffer()) })))
+    const files = await Promise.all(chosen.map(async f => ({ name: visible(f.name), type: f.type || 'application/octet-stream', bytes: new Uint8Array(await f.arrayBuffer()) })))
     if (writing !== mine || mine.busy) return
     mine.files.push(...files)
     filesChanged()
@@ -287,7 +287,7 @@ async function answered(use) {
     const letter = await port.letterOpen({ id: state.letter })
     if (mine !== visit) return
     if (!letter.from) return toast('This letter failed its check. It cannot be answered or forwarded.')
-    if (letter.from.name) names.set(letter.from.address.toLowerCase(), letter.from.name)
+    if (letter.from.name) names.set(letter.from.address.toLowerCase(), visible(letter.from.name))
     await use(letter, mine)
   } catch (error) { if (!refused(error)) toast('This letter could not be opened just now.') }
 }
