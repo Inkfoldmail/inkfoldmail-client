@@ -210,6 +210,231 @@ def flight(browser, origin, errors):
     page.close()
 
 
+# A fake server of the check's own, so that it can play what a server does.
+FAKE = """async()=>{
+ const {createFake}=await import('/fake/fake.js'),{sample}=await import('/fake/sample.js')
+ window.write=await import('/mail/write/screen.js')
+ window.fake=createFake({data:{...sample(),now:Math.floor(Date.now()/1000)}})
+ const page=fake.browser(),{password}=fake
+ await fake.port.login({password})
+ await fake.port.webAccessSet({on:true})
+ const {picture}=await page.webLogin({login:'jamie',password,remember:false,way:'device'})
+ await fake.port.webRequest({picture})
+ await fake.port.webApprove({remember:false})
+ await page.webCollect()
+ write.open(page)
+ window.submissions=async()=>(await page.emailSubmissionGet({ids:null})).list
+ const {render}=await import('/app/frame.js');render()
+}"""
+SECRET = 'The blue door behind the tea shop'
+
+
+def sending(browser, origin, errors):
+    """Writes, sends, stops and repeats letters (C07)."""
+    page = browser.new_page(viewport={'width': 1280, 'height': 800})
+    watch(page, origin, errors)
+    said, key = [], page.keyboard.press
+    page.on('console', lambda m: said.append(m.text))
+
+    def shot(name):
+        if shots: page.screenshot(path=shots / f'{name}.png')
+
+    def notice(text):
+        until(page, f"document.querySelector('#notice').textContent.includes({text!r})")
+        assert SECRET not in page.inner_text('#notice'), 'a notice has the text of a letter'
+
+    def begin():
+        page.goto(origin)
+        ready(page)
+        page.evaluate(FAKE)
+
+    def fill(to='hana.mori@example.com', subject='Kyoto'):
+        page.fill('[name=to]', to)
+        page.fill('[name=subject]', subject)
+        page.fill('[name=body]', SECRET)
+
+    def send(skip=True):
+        page.evaluate(ACT, 'compose')
+        fill()
+        page.click('#composeForm [type=submit]')
+        page.wait_for_selector('.journey')
+        if skip:
+            page.click('[data-do=skipFlight]')
+            notice('Waiting to be sent')
+
+    def play(state, failure=None):
+        page.evaluate("async([s,f])=>{const [{id}]=(await submissions()).filter(x=>x.state!=='unknown');fake.settle(id,s,f)}", [state, failure])
+        page.evaluate(ACT, 'askStates')
+
+    def known(text, again):
+        until(page, f"document.querySelector('.queueNote')?.textContent.includes({text!r})")
+        assert (page.query_selector('[data-do^="sendAgain:"]') is not None) == again, f'{text}: "Send again" is wrong'
+
+    # The editor by keyboard.
+    begin()
+    page.focus('aside [data-do=compose]')
+    key('Enter')
+    page.wait_for_selector('.writer')
+    assert page.evaluate('document.activeElement.name') == 'to'
+    controls = "[...document.querySelectorAll('.writer button,.writer input,.writer select,.writer textarea')].filter(e=>e.getClientRects().length&&!e.disabled)"
+    want = page.evaluate(controls + '.length')
+    page.focus('.writer [data-do=close]')
+    seen = [page.evaluate(controls + '.indexOf(document.activeElement)')]
+    for _ in range(want - 1):
+        key('Tab')
+        seen.append(page.evaluate(controls + '.indexOf(document.activeElement)'))
+        assert page.evaluate("(s=>s.outlineStyle!=='none'||s.boxShadow!=='none'||document.activeElement.matches('.editor:focus-within *'))(getComputedStyle(document.activeElement))"), 'no mark of the focus'
+    assert seen == list(range(want)), f'editor: Tab goes {seen}'
+    assert page.evaluate(controls + ".every(e=>e.ariaLabel||e.labels?.length||e.innerText.trim())"), 'a control of the editor has no name'
+    key('Tab')
+    assert page.evaluate(controls + '.indexOf(document.activeElement)') == 0, 'Tab leaves the editor'
+    key('Escape')
+    assert page.query_selector('.dialog') is None and page.evaluate(ACTIVE) == 'compose', 'an empty editor closes and gives the focus back'
+    # Files, formatting, a draft.
+    key('Enter')
+    fill()
+    page.press('[name=body]', 'ControlOrMeta+a')
+    page.click('[data-do="format:bold"]')
+    assert page.input_value('[name=body]') == f'**{SECRET}**'
+    page.set_input_files('#upload', [{'name': f'{n}.txt', 'mimeType': '', 'buffer': b'x'} for n in ('one', '<b>two')])
+    page.wait_for_selector('[data-do="detach:1"]')
+    page.click('[data-do="detach:0"]')
+    assert page.inner_text('#attached').strip() == '<b>two.txt'
+    page.click('[data-do=copies]')
+    page.fill('[name=bcc]', 'leo.bennett@example.com')
+    page.click('[data-do=copies]')
+    assert page.is_visible('[name=bcc]'), 'a hidden field has an address'
+    key('Escape')
+    notice('Draft saved')
+    assert page.inner_text('.sel strong') == 'To: hana.mori@example.com' and page.inner_text('aside [data-do="folder:Drafts"] b') == '1'
+    assert page.evaluate(ACTIVE).startswith('openOwn:'), 'the focus is not on the draft'
+    assert page.evaluate('localStorage.length+sessionStorage.length') == 0
+    shot('draft')
+    # Sending, and "Undo" in the flight.
+    page.click('[data-do^=editDraft]')
+    page.click('#composeForm [type=submit]')
+    page.wait_for_selector('.journey canvas')
+    assert page.inner_text('.flightFoot small') == 'Waiting to be sent' and page.inner_text('[data-do=undoFlight]') == 'Undo'
+    page.wait_for_timeout(1500)
+    shot('sending')
+    page.click('[data-do=undoFlight]')
+    page.wait_for_selector('.writer')
+    assert page.inner_text('.dialoghead h2') == 'Edit your letter' and page.input_value('[name=body]') == f'**{SECRET}**'
+    assert page.input_value('[name=bcc]') == 'leo.bennett@example.com' and '<b>two' in page.inner_text('#attached')
+    assert page.evaluate('submissions()') == []
+    # The end of the flight changes nothing.
+    page.click('#composeForm [type=submit]')
+    page.wait_for_selector('.journey')
+    before = page.evaluate('submissions()')
+    until(page, "document.querySelector('.journey')===null")
+    notice('Waiting to be sent')
+    assert page.evaluate('submissions()') == before and len(before) == 1 and before[0]['state'] == 'held'
+    assert page.inner_text('aside [data-do="folder:Drafts"]').strip() == 'Drafts'
+    # The states.
+    known('Waiting to be sent', False)
+    shot('waiting')
+    play('failed', 'keyExpired')
+    known('Not sent: it waited too long', True)
+    begin()
+    send()
+    page.click('#notice [data-do=undo]')
+    page.wait_for_selector('.writer')
+    page.click('#composeForm [type=submit]')
+    page.click('[data-do=skipFlight]')
+    page.evaluate('fake.advance(60)')
+    play('sending')
+    known('Being sent. We do not know yet whether it went out.', False)
+    assert page.query_selector('[data-do^=undoSend]') is None
+    play('unknown')
+    known('Nobody can tell whether this letter went out.', True)
+    shot('unknown')
+    first = page.evaluate('submissions()')[0]['id']
+    page.focus('[data-do^="sendAgain:"]')
+    key('Enter')
+    page.wait_for_selector('.dialog')
+    assert 'may arrive twice' in page.inner_text('.dialog')
+    shot('send-again')
+    key('Escape')
+    assert page.evaluate(ACTIVE).startswith('sendAgain:') and len(page.evaluate('submissions()')) == 1
+    key('Enter')
+    page.click('[data-do^=sendAgainNow]')
+    page.click('[data-do=skipFlight]')
+    ids = [s['id'] for s in page.evaluate('submissions()')]
+    assert len(ids) == 2 and first in ids, 'the letter was not sent again with a new id'
+    page.click(f'[data-do="openOwn:{first}"]')
+    known('You sent it again.', False)
+    # Two letters of the server's own list are not needed here; the two of this device stand in Sent.
+    page.evaluate('fake.advance(60)')
+    for end, text, again in ((('delivered', None), 'Sent.', False), (('failed', 'refused'), 'Not sent: your mail server refused it.', True),
+                             (('failed', 'undelivered'), 'At least one person did not get this letter.', False)):
+        begin()
+        send()
+        page.evaluate('fake.advance(60)')
+        play('sending')
+        play(*end)
+        known(text, again)
+    # A lost answer.
+    begin()
+    page.evaluate("fake.loseAnswer('emailSubmissionSet',{ran:true})")
+    page.evaluate(ACT, 'compose')
+    fill()
+    page.click('#composeForm [type=submit]')
+    known('It is not known yet whether the server has this letter.', False)
+    assert page.query_selector('.journey') is None and 'sent' not in page.inner_text('.sel .snippet').lower()
+    shot('not-known')
+    page.evaluate(ACT, 'askStates')
+    known('Waiting to be sent', False)
+    assert len(page.evaluate('submissions()')) == 1
+    # What the server or this window refuses stays in the editor.
+    page.evaluate(ACT, 'compose')
+    fill(', '.join(f'p{i}@example.com' for i in range(100)))
+    page.click('#composeForm [type=submit]')
+    notice('A letter can go to 100 addresses')
+    page.fill('[name=to]', 'hana.mori@example.com')
+    page.evaluate('fake.storageFull(true)')
+    page.click('#composeForm [type=submit]')
+    notice('Your storage is full. Nothing was sent.')
+    assert page.input_value('[name=body]') == SECRET and len(page.evaluate('submissions()')) == 1
+    page.evaluate('fake.storageFull(false)')
+    # Later.
+    page.click('[data-do=schedule]')
+    page.fill('[name=when]', '2020-01-01T10:00')
+    page.click('#composeForm [type=submit]')
+    notice('Choose a future date')
+    page.check('[name=soon]')
+    page.click('#composeForm [type=submit]')
+    notice('Scheduled ·')
+    until(page, "document.querySelector('.queueNote')?.textContent.includes('Sends ')")
+    assert page.inner_text('aside [data-do="folder:Scheduled"] b') == '1'
+    shot('scheduled')
+    page.click('.queueNote [data-do^=undoSend]')
+    notice('Moved to Drafts')
+    # Answering the letter that is open.
+    page.evaluate("async()=>{const {change}=await import('/app/state.js');change({letter:(await fake.port.encryptedEmailQuery({})).ids[0]})}")
+    page.evaluate(ACT, 'reply')
+    page.wait_for_selector('.writer')
+    assert (page.input_value('[name=to]'), page.input_value('[name=subject]')) == ('hana.mori@example.com', 'Re: A weekend in Kyoto')
+    key('Escape')
+    page.evaluate(ACT, 'forward')
+    page.wait_for_selector('.writer')
+    assert page.input_value('[name=subject]') == 'Fwd: A weekend in Kyoto' and 'Forwarded message from Hana Mori' in page.input_value('[name=body]')
+    # The end of the session leaves nothing on the page.
+    page.evaluate("async()=>{const s=await import('/app/state.js'),{render}=await import('/app/frame.js'),{close}=await import('/ui/dialog.js');s.forget();close();s.change({folder:'Drafts'});render()}")
+    assert SECRET not in page.content() and page.query_selector('.row') is None, 'something of a letter stayed'
+    assert not any(SECRET in line for line in said), 'the text of a letter is in a log'
+    # A narrow window.
+    page.set_viewport_size({'width': 360, 'height': 780})
+    begin()
+    send()
+    assert page.evaluate(ACTIVE) == 'back', 'the way back has no focus'
+    for step in (None, 'compose'):
+        if step: page.evaluate(ACT, step)
+        assert page.evaluate("[document.documentElement,...document.querySelectorAll('.dialog,.letter,.mails')].every(e=>e.scrollWidth<=e.clientWidth)"), 'scrolls sideways'
+    assert page.evaluate('localStorage.length+sessionStorage.length') == 0
+    print('sending: editor, drafts, undo, every state, "send again", a lost answer and a later time')
+    page.close()
+
+
 BOXES = """sel=>[...document.querySelector(sel).querySelectorAll('*'),document.querySelector(sel)].map(e=>{
  const r=e.getBoundingClientRect(),s=getComputedStyle(e)
  return [e.tagName,e.getAttribute('class')?.trim().replace(/ +/g,' ')||'',r.x,r.y,r.width,r.height,s.font,s.color,s.backgroundColor,s.borderRadius,s.boxShadow,s.cursor,s.animation,e.getAttribute('aria-label')||'',new URL(e.getAttribute('src')||'x:',location).pathname.split('/').pop(),e.autoplay,e.loop,e.muted].join('|')
@@ -246,6 +471,52 @@ AFRESH = """async()=>{
 
 def wait_for_pictures(*pages):
     for page in pages: until(page, '[...document.images].every(i=>i.complete)')
+
+
+ACT = "name=>import('/app/main.js').then(m=>m.action(name))"
+# What C07 changes in the editor, made the same in the prototype: one sender, no contacts, no "Encrypt body" yet, and two texts.
+WRITER = """()=>{
+ document.querySelector('[name=sender]').replaceChildren(document.querySelector('[name=sender]').options[0])
+ document.querySelector('#addresses').replaceChildren()
+ document.querySelector('[name=secure]').disabled=true
+ document.querySelector('.foot small').textContent='Drafts stay on this device until you close this window'
+ document.querySelector('.schedule small').textContent='We send it at this time. At most 7 days ahead.'
+}"""
+
+
+def writer(ours, theirs, pages, both, rest, keep, wide):
+    """The folder Drafts and the editor of C07 against the prototype's."""
+    def act(name):
+        ours.evaluate(ACT, name)
+        theirs.evaluate('name=>action(name)', name)
+        for page in pages: rest(page)
+    for page in pages: page.keyboard.press('Escape')
+    # The gate cannot be dismissed, so both begin again.
+    for page in pages:
+        page.reload()
+        ready(page)
+    act('folder:Drafts')
+    # Neither a filter nor a star works on a draft.
+    theirs.evaluate("document.querySelectorAll('.quickfilters,.row .tool').forEach(e=>e.remove())")
+    wait_for_pictures(*pages)
+    both('.mails', 'Drafts')
+    keep('-drafts')
+    if wide: both('.copy p', 'Drafts')
+    act('folder:Scheduled')
+    theirs.evaluate("document.querySelectorAll('.quickfilters').forEach(e=>e.remove())")
+    wait_for_pictures(*pages)
+    both('.mails', 'Scheduled')
+    act('compose')
+    theirs.evaluate(WRITER)
+    for page in pages: page.evaluate("document.querySelector('.panes').style.visibility='hidden'")
+    both('.dialog', 'editor')
+    keep('-editor')
+    for page in pages:
+        page.fill('[name=body]', '**Kyoto** and *tea*\n__Friday__ ~~Monday~~')
+        for step in ('copies', 'schedule', 'format:preview'): page.click(f'[data-do="{step}"]')
+        rest(page)
+    both('.dialog', 'editor with everything open')
+    keep('-editor-open')
 
 
 def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=False):
@@ -288,8 +559,6 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
             page.clock.set_fixed_time('2026-04-08T12:00:00')  # the day on which the prototype always is
             page.goto(origin + query)
             ready(page)
-        # The prototype's one draft is on the device only, so the frame has no number for it before C07.
-        theirs.evaluate("mail=mail.filter(m=>m.box!=='Drafts');render()")
         wait_for_pictures(*pages)
         keep()
         # The panes belong to later cards.
@@ -317,6 +586,7 @@ def one_screen(browser, pictures, client, proto, errors, dark, screen, moving=Fa
             wait_for_pictures(*pages)
             for region in ('.gateArt', '.authHead', '.authBody h1', '.authBody p'): both(region, 'gate')
             keep('-gate')
+        if platform == 'web' and width in (1440, 360): writer(ours, theirs, pages, both, rest, keep, wide)
         if platform == 'web' and width == 1440:
             ours.goto(client + query)
             theirs.goto(proto + 'index.html' + query + '&moment=quiet')
@@ -337,7 +607,7 @@ def compare(browser, client, proto, errors):
             regions += one_screen(browser, pictures, client, proto, errors, dark, screen)
     moving = sum(one_screen(browser, pictures, client, proto, errors, dark, screen, True) for dark in (False, True) for screen in (SCREENS[0], SCREENS[7]))
     # An empty list, or a way out that is too early, must not pass.
-    assert (regions, moving) == (132, 32), f'{regions} and {moving} regions were compared, not 132 and 32'
+    assert (regions, moving) == (155, 37), f'{regions} and {moving} regions were compared, not 155 and 37'
     print(f'motion on: {moving} regions have the same elements, files, places, sizes, styles and animations')
     print(f'look: {regions} regions compared with the prototype in place, size and style, with at most {PIXELS} pixels of a region off by {LIMIT} of 255')
 
@@ -354,6 +624,7 @@ try:
             if name == 'page': page_origin = origin
         keyboard(browser, page_origin, errors)
         flight(browser, page_origin, errors)
+        sending(browser, page_origin, errors)
         server, proto = serve(root / 'prototype')
         servers.append(server)
         compare(browser, page_origin, proto, errors)

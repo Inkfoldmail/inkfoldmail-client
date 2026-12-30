@@ -24,7 +24,7 @@ export function createOutbox(port, first = []) {
 
   function keep(draft, id = `d${++number}`, own = true) {
     drafts.delete(id)
-    drafts.set(id, { ...draft, id, own, updated: now() })
+    drafts.set(id, { updated: now(), ...draft, id, own })
     version++
     return drafts.get(id)
   }

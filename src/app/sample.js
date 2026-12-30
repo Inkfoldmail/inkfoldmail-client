@@ -4,7 +4,7 @@ import { sample, sampleDraft } from '../fake/sample.js'
 import { firstDrafts } from '../mail/write/outbox.js'
 import { draftOf } from '../mail/write/letter.js'
 
-firstDrafts.push(draftOf(sampleDraft))
+firstDrafts.push({ ...draftOf(sampleDraft), updated: Date.UTC(2026, 3, 1, 12) / 1000 })
 // A letter waits by the clock of this device, so the fake server begins with the same time.
 const begin = () => createFake({ data: { ...sample(), now: Math.floor(Date.now() / 1000) } })
 

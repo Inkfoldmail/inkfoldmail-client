@@ -9,6 +9,8 @@ export let state = Object.freeze({
   folder: 'Inbox',
   query: '',
   day: '',
+  /** The id of the letter that is open, or `null`. */
+  letter: null,
   /** On a narrow window: whether the letter or the person is open instead of the list. */
   detail: false,
   foldersOpen: false,

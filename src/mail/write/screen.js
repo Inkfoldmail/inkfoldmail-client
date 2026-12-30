@@ -62,7 +62,7 @@ const focus = (...actions) => [...document.querySelectorAll('#app button')].find
 /** Opens a folder with this letter. */
 function goTo(folder, id) {
   picked[folder] = id
-  change({ view: 'mail', folder, query: '', detail: true, foldersOpen: state.foldersOpen || folder === 'Scheduled', ...('letter' in state && { letter: null }) })
+  change({ view: 'mail', folder, query: '', detail: true, foldersOpen: state.foldersOpen || folder === 'Scheduled', letter: null })
   redraw()
   focus(isMobile() ? 'back' : 'openOwn:' + id)
 }
@@ -128,11 +128,11 @@ function page() {
   const { to, cc, bcc, subject, body, files, away } = shown(item), draft = !item.state
   const rows = rowsOf(state.folder), n = rows.indexOf(item), beside = step => 'openOwn:' + rows[(n + step + rows.length) % rows.length].id
   const all = people => people.map(nameOf).join(', ')
-  return html`<section class="reader pane"><div class="utilities">${isMobile() && tool('back', 'chevron-left', 'Back to messages')}${draft && tool('dropDraft:' + item.id, 'trash-2', 'Delete draft')}${!isMobile() && html`<span class="divider"></span>`}${btn('ai', [ic('sparkles', 17), 'Ask Ori'], 'ask')}${!isMobile() && html`<div class="pager"><time>${n + 1} of ${rows.length}</time>${tool(beside(-1), 'chevron-left', 'Previous message')}${tool(beside(1), 'chevron-right', 'Next message')}</div>`}</div>
+  return html`<section class="reader pane"><div class="utilities">${isMobile() && tool('back', 'chevron-left', 'Back to messages')}${draft && tool('dropDraft:' + item.id, 'trash-2', 'Delete draft')}${draft && !isMobile() && html`<span class="divider"></span>`}${btn('ai', [ic('sparkles', 17), 'Ask Ori'], 'ask')}${!isMobile() && html`<div class="pager"><time>${n + 1} of ${rows.length}</time>${tool(beside(-1), 'chevron-left', 'Previous message')}${tool(beside(1), 'chevron-right', 'Next message')}</div>`}</div>
 <div class="scroll letter"><article><div class="headline"><h1>${subject || '(No subject)'}</h1></div>
 <div class="sender"><div class="identity">${avatar(state.me, 44)}<span><strong>${state.me.name}</strong><small>${away ? 'The device that sent it knows to whom' : 'To ' + (all(to) || 'nobody yet')}</small></span></div><time>${stamp(item.made ?? item.updated)}</time></div>
 <div class="deliveryMeta">${draft ? html`<div class="letterMeta">${ic('file-text', 14)}${KEPT}</div>` : note(item)}${cc?.length > 0 && html`<small>Cc ${all(cc)}</small>`}${bcc?.length > 0 && html`<small>Bcc ${all(bcc)}</small>`}</div><div class="copy"><p>${rich(body)}</p></div>
-${files.length > 0 && html`<div class="files">${files.map(f => html`<span class="fileChip">${ic('paperclip', 15)} ${f.name}</span>`)}</div>`}</article></div><div class="replies">${draft && btn('editDraft:' + item.id, [ic('square-pen', 17), 'Edit draft'], 'secondary')}</div>
+${files.length > 0 && html`<div class="files">${files.map(f => html`<span class="fileChip">${ic('paperclip', 15)} ${f.name}</span>`)}</div>`}</article></div>${draft && html`<div class="replies">${btn('editDraft:' + item.id, [ic('square-pen', 17), 'Edit draft'], 'secondary')}</div>`}
 </section>`
 }
 
@@ -143,7 +143,7 @@ onPane('mail.page:Sent', () => state.letter ? null : page())
 
 onAction('openOwn', id => {
   picked[state.folder] = id
-  change({ detail: true, ...('letter' in state && { letter: null }) })
+  change({ detail: true, letter: null })
 })
 
 // The editor.
