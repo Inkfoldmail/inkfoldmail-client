@@ -85,7 +85,43 @@ test('a style takes numbers and checked colours only', () => {
   assert.equal(String(html`<i data-style="width:${34}px;--color:${color('#9278df')}"></i>`), '<i data-style="width:34px;--color:#9278df"></i>')
   for (const bad of ['34', 'red', NaN, Infinity, address('https://example.com/')]) assert.throws(() => html`<i data-style="width:${bad}"></i>`, /data-style/)
   assert.throws(() => color('red;position:fixed'), TypeError)
+  assert.throws(() => color('#fff;position:fixed'), TypeError)
   assert.throws(() => html`<a href="${color('#fff')}"></a>`, /href/)
+})
+
+test('the name of an attribute cannot be hidden from the check', () => {
+  const x = 'javascript:alert(1)', far = [`<a href${' '.repeat(100)}="`, '"></a>']
+  for (const make of [
+    () => html`<a href=${html`"${x}"`}></a>`, () => html`<a href${html`="${x}"`}></a>`, () => html`<a hr${html`ef="${x}"`}></a>`,
+    () => html`<a ${html`hr`}${html`ef="${x}"`}></a>`, () => html`<a ${html`${html`hr`}${html`ef="${x}"`}`}></a>`, () => html(far, x),
+    () => html`<a ${html`href`}="${x}"></a>`, () => html`<a hr${null}ef="${x}"></a>`, () => html`<a title="t"href="${x}"></a>`,
+    () => html`<a ${html`title="t"`}href="${x}"></a>`,
+  ]) assert.throws(make, TypeError, String(make))
+})
+
+test('a quote that does not begin the value of an attribute is refused: a space in the value would begin another attribute', () => {
+  const x = 'a onclick=alert(1)'
+  for (const make of [() => html`<a title= ${html`lang="${x}"`}></a>`, () => html`<a title=lang="${x}"></a>`, () => html`<a title= lang="${x}"></a>`,
+    () => html`<b="${x}"></b>`, () => html`<b "${x}"></b>`]) assert.throws(make, TypeError, String(make))
+})
+
+test('attributes from html stand after a space, one after the other', () => {
+  assert.equal(String(html`<b ${html`lang="${'en'}"`} ${html`hidden`} ${html`title = "${'t'}"`}></b>`), '<b lang="en" hidden title = "t"></b>')
+  assert.equal(String(html`<b class="x" ${html`${html`lang="${'en'}"`}`}></b>`), '<b class="x" lang="en"></b>')
+  assert.throws(() => html`<b ${[html`lang="en"`, html`hidden`]}></b>`, /space/)
+})
+
+test('every attribute that loads something takes a checked address, and one that styles or runs something takes no value', () => {
+  const good = address('https://example.com/')
+  for (const make of [x => html`<img srcset="${x}">`, x => html`<object data="${x}"></object>`, x => html`<a ping="${x}"></a>`, x => html`<body background="${x}">`,
+    x => html`<iframe srcdoc="${x}"></iframe>`]) {
+    assert.throws(() => make('https://example.com/'), /address/)
+    assert.match(String(make(good)), /="https:\/\/example\.com\/"/)
+  }
+  for (const make of [x => html`<i style="${x}"></i>`, x => html`<i style="width:${x}px"></i>`, x => html`<i onclick="${x}"></i>`, x => html`<i OnFocus='${x}'></i>`]) {
+    for (const value of ['x', 3, null, good, color('#fff')]) assert.throws(() => make(value), /takes no value/)
+  }
+  assert.equal(String(html`<i data-on="${'x'}" data-data="${'y'}"></i>`), '<i data-on="x" data-data="y"></i>')
 })
 
 test('put and swap show only what html built', () => {
