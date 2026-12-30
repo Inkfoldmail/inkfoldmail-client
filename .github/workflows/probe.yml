@@ -17,8 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cases: ["013", "4"]
-        flags: ["", "--num-raster-threads=1", "--disable-checker-imaging", "--num-raster-threads=1 --disable-checker-imaging"]
+        cases: ["01", "4"]
+        flags: ["--num-raster-threads=1 --disable-partial-raster", "--num-raster-threads=1 --disable-checker-imaging --disable-partial-raster", "--num-raster-threads=1 --ui-disable-partial-swap"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
