@@ -139,8 +139,8 @@ const LETTER_WITHOUT = 'script,style,link,meta,base,title,template,svg,math,ifra
 
 /**
  * Shows the HTML of a letter. This is the one place for HTML that we did not write, and it never gets into our own document.
- * Two walls hold it: `sandbox=""` (no script, no origin, no form, no window, no navigation of ours) and the policy above. The cleaning
- * before them only takes out what they would stop anyway, so nothing may rely on it alone, and neither wall may go because of it.
+ * Three walls hold it, and none may go because of the others: the cleaning below, which leaves no address but that of a picture inside the
+ * letter; `sandbox=""` (no script, no origin, no form, no window, no navigation of ours); and the policy above.
  * Colours go as well: styles are blocked, and half of a letter's colours could be dark on dark.
  * @returns {{frame: Markup, links: {text: string, to: Checked}[], blocked: number, empty: boolean}} a link does nothing inside the
  *   frame, so `links` has them to show beside it; `blocked` counts the pictures that the letter wanted from the web
